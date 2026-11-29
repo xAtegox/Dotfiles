@@ -1,13 +1,17 @@
 #!/bin/dash
 # Battery status script for dwmblocks
+
 BATTERY_PATH=$(find /sys/class/power_supply -maxdepth 1 -name 'BAT*' 2>/dev/null | head -n1)
+
 if [ -z "$BATTERY_PATH" ] || [ ! -d "$BATTERY_PATH" ]; then
   echo "N/A"
   exit 0
 fi
+
 CAPACITY=$(cat "$BATTERY_PATH/capacity")
 STATUS=$(cat "$BATTERY_PATH/status")
-# Choose icon based on status and capacity
+
+# Choose battery icon
 if [ "$STATUS" = "Charging" ]; then
   ICON="󰂄"
 elif [ "$STATUS" = "Full" ]; then
@@ -23,8 +27,60 @@ elif [ "$CAPACITY" -ge 20 ]; then
 else
   ICON="󰂎"
 fi
-echo "$ICON $CAPACITY%"
+
+# Calculate remaining battery time
+TIME_LEFT=""
+
+if [ "$STATUS" = "Discharging" ]; then
+
+  # Energy-based calculation
+  if [ -r "$BATTERY_PATH/energy_now" ] && [ -r "$BATTERY_PATH/power_now" ]; then
+    ENERGY=$(cat "$BATTERY_PATH/energy_now")
+    POWER=$(cat "$BATTERY_PATH/power_now")
+
+    if [ "$POWER" -gt 0 ]; then
+      MINUTES=$((ENERGY * 60 / POWER))
+    fi
+
+  # Charge-based calculation (fallback)
+  elif [ -r "$BATTERY_PATH/charge_now" ] && [ -r "$BATTERY_PATH/current_now" ]; then
+    CHARGE=$(cat "$BATTERY_PATH/charge_now")
+    CURRENT=$(cat "$BATTERY_PATH/current_now")
+
+    if [ "$CURRENT" -gt 0 ]; then
+      MINUTES=$((CHARGE * 60 / CURRENT))
+    fi
+  fi
+
+  # Format remaining time
+  if [ -n "$MINUTES" ]; then
+    if [ "$MINUTES" -ge 120 ]; then
+      HOURS=$((MINUTES / 60))
+      REMAINING=$((MINUTES % 60))
+      TIME_LEFT="${HOURS}h ${REMAINING}min"
+    else
+      HOURS=$((MINUTES / 60))
+      REMAINING=$((MINUTES % 60))
+
+      if [ "$HOURS" -gt 0 ]; then
+        TIME_LEFT="${HOURS}h ${REMAINING}min"
+      else
+        TIME_LEFT="${MINUTES}min"
+      fi
+    fi
+  fi
+fi
+
+# Output
+if [ -n "$TIME_LEFT" ]; then
+  echo "$ICON $CAPACITY%, $TIME_LEFT"
+else
+  echo "$ICON $CAPACITY%"
+fi
+
 # Click handler
 case $BLOCK_BUTTON in
-3) notify-send "Battery" "Status: $STATUS\nCapacity: $CAPACITY%" ;;
+3)
+  notify-send "Battery" "Status: $STATUS\nCapacity: $CAPACITY%\n${TIME_LEFT:+Remaining: $TIME_LEFT}"
+  ;;
 esac
