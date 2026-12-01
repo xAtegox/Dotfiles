@@ -1,9 +1,6 @@
 return {
   {
     "nvim-lualine/lualine.nvim",
-    dependencies = {
-      "takeshid/avante-status.nvim",
-    },
     config = function()
       local lualine = require("lualine")
       local config = {

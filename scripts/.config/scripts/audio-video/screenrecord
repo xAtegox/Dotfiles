@@ -121,7 +121,6 @@ start_recording() {
   local -a ffargs=(
     -hide_banner
     -loglevel error
-    -thread_queue_size 1024
     -f x11grab
     -framerate "$REC_FPS"
     -video_size "$geometry"
@@ -134,21 +133,21 @@ start_recording() {
 
   if [[ -n "$sys_audio" && -n "$mic_audio" && "$sys_audio" != "$mic_audio" ]]; then
 
-    ffargs+=(-thread_queue_size 1024 -f pulse -i "$sys_audio")
-    ffargs+=(-thread_queue_size 1024 -f pulse -i "$mic_audio")
+    ffargs+=(-f pulse -i "$sys_audio")
+    ffargs+=(-f pulse -i "$mic_audio")
     ffargs+=(-filter_complex "[1:a]volume=1.0[sys];[2:a]volume=5.0[mic];[sys][mic]amix=inputs=2:duration=longest:dropout_transition=0[aout]")
     audio_map="[aout]"
     audio_codec=(-c:a aac -b:a 384k)
 
   elif [[ -n "$sys_audio" ]]; then
 
-    ffargs+=(-thread_queue_size 1024 -f pulse -i "$sys_audio")
+    ffargs+=(-f pulse -i "$sys_audio")
     audio_map="1:a:0"
     audio_codec=(-c:a aac -b:a 384k)
 
   elif [[ -n "$mic_audio" ]]; then
 
-    ffargs+=(-thread_queue_size 1024 -f pulse -i "$mic_audio")
+    ffargs+=(-f pulse -i "$mic_audio")
     audio_map="1:a:0"
     audio_codec=(-c:a aac -b:a 384k)
 

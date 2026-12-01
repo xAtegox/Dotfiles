@@ -17,7 +17,11 @@ vim.opt.rtp:prepend(lazypath)
 require("lazy").setup({
   spec = {
     -- add LazyVim and import its plugins
-    { "LazyVim/LazyVim", import = "lazyvim.plugins" },
+    {
+      "LazyVim/LazyVim",
+      import = "lazyvim.plugins",
+      opts = { colorscheme = "neopywal-dark" },
+    },
     -- import/override with your plugins
     { import = "plugins" },
   },
@@ -32,7 +36,7 @@ require("lazy").setup({
   },
   install = { colorscheme = { "base16-black-metal-burzum" } },
   checker = {
-    enabled = true, -- check for plugin updates periodically
+    enabled = false, -- disable periodic network checks that can stall nvim
     notify = false, -- notify on update
   }, -- automatically check for plugin updates
   performance = {
