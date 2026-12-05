@@ -1,25 +1,30 @@
 #!/bin/dash
 # Apply saved transparency state to a window
 # Usage: apply-transparency-state <window_class>
-# Called when new windows are created
+# Called when new windows are created. Reads the shared percentage from the
+# state files (written by `opacity` / toggle-kitty-opacity).
 
+DEFAULT_TRANSPARENT=85
 STATE_FILE="/tmp/transparency-state"
 WINDOW_CLASS="${1:-kitty}"
 
-# Default to transparent if no state file
 if [ -f "$STATE_FILE" ]; then
   current_state=$(cat "$STATE_FILE")
 else
-  current_state="transparent"
-  echo "transparent" >"$STATE_FILE"
+  current_state=$DEFAULT_TRANSPARENT
+  echo "$current_state" >"$STATE_FILE"
 fi
 
-# Set opacity based on state
-if [ "$current_state" = "opaque" ]; then
-  opacity_uint32=$((100 * 42949672))
-else
-  opacity_uint32=$((85 * 42949672))
-fi
+# Normalize legacy opaque/transparent words
+case "$current_state" in
+  opaque) current_state=100 ;;
+  transparent) current_state=$DEFAULT_TRANSPARENT ;;
+esac
+case "$current_state" in
+  ''|*[!0-9]*) current_state=$DEFAULT_TRANSPARENT ;;
+esac
+
+opacity_uint32=$((current_state * 4294967295 / 100))
 
 # Apply to windows matching class
 if pgrep -x "picom" >/dev/null; then

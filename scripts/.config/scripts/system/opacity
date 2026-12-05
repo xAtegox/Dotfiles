@@ -1,0 +1,89 @@
+#!/bin/dash
+# opacity — set window opacity (%) on the fly for kitty, st, doom emacs, etc.
+#
+# Usage:
+#   opacity 50%          set all supported windows to 50% opacity
+#   opacity 85           same (the '%' is optional)
+#   opacity               print usage + current value
+#   opacity -h | --help  print usage
+#
+# How it works:
+#   - Applies _NET_WM_WINDOW_OPACITY (via xprop/xdotool) to every open
+#     window matching a class in $WINDOW_CLASSES. Works with picom running
+#     or without a compositor (many WMs honor the property alone).
+#   - Writes the percentage to /tmp/transparency-state and
+#     ~/.cache/transparency-state. Doom Emacs watches that file and sets its
+#     own frame alpha-background to the same value, so it stays in sync
+#     without touching Emacs windows here. New windows later pick it up via
+#     apply-transparency-state.
+#   - The dwm MOD+t toggle (toggle-kitty-opacity) reads the same state file,
+#     so it toggles between 100% and whatever % you last set with this script.
+
+DEFAULT_TRANSPARENT=85         # fallback % when the state file is missing/garbage
+TMP_STATE="/tmp/transparency-state"
+PERSISTENT_STATE="$HOME/.cache/transparency-state"
+LAST_STATE="$HOME/.cache/transparency-last"   # last non-100% value (for MOD+t toggle)
+
+# Classes to set the opacity property on directly. Doom Emacs is deliberately
+# excluded: it reads the state file and sets alpha-background itself.
+WINDOW_CLASSES="kitty st st-256color neovim yazi"
+
+usage() {
+  echo "usage: opacity <1-100[%]>   (e.g. opacity 50%, opacity 85)"
+  if [ -f "$TMP_STATE" ]; then
+    echo "current: $(cat "$TMP_STATE")%"
+  fi
+}
+
+pct_to_uint32() {
+  # $1 = percentage (1..100) -> _NET_WM_WINDOW_OPACITY 32-bit value (0xFFFFFFFF = 100%)
+  echo $(( $1 * 4294967295 / 100 ))
+}
+
+apply_to_classes() {
+  opacity="$1"
+  for cls in $WINDOW_CLASSES; do
+    xdotool search --class "$cls" 2>/dev/null | while read -r win; do
+      [ -n "$win" ] || continue
+      xprop -id "$win" -f _NET_WM_WINDOW_OPACITY 32c -set _NET_WM_WINDOW_OPACITY "$opacity" 2>/dev/null
+    done
+  done
+}
+
+arg="${1:-}"
+case "$arg" in
+  ''|-h|--help)
+    usage
+    exit 0
+    ;;
+esac
+
+pct=$(printf '%s' "$arg" | tr -d '%')
+case "$pct" in
+  ''|*[!0-9]*)
+    echo "error: invalid opacity value: '$arg'" >&2
+    usage
+    exit 1
+    ;;
+esac
+
+# range check (also rejects values like 0)
+if [ "$pct" -lt 1 ] || [ "$pct" -gt 100 ] 2>/dev/null; then
+  echo "error: opacity must be between 1 and 100 (got: $pct)" >&2
+  usage
+  exit 1
+fi
+
+# persist state so emacs + the new-window hook follow along
+mkdir -p "$HOME/.cache"
+printf '%s' "$pct" > "$TMP_STATE"
+cp "$TMP_STATE" "$PERSISTENT_STATE"
+# remember the last non-100% value so the MOD+t toggle can return to it
+if [ "$pct" -ne 100 ]; then
+  printf '%s' "$pct" > "$LAST_STATE"
+fi
+
+uint32=$(pct_to_uint32 "$pct")
+apply_to_classes "$uint32"
+
+echo "opacity set to ${pct}% ($WINDOW_CLASSES; emacs follows via state file)"

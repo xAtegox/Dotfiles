@@ -1,50 +1,68 @@
 #!/bin/dash
-# Toggle picom window transparency + sync Emacs state
+# Toggle window transparency (dwm MOD+t). Synced with `opacity` script and Emacs.
+# Opaque = 100%; transparent = the last non-100% value you set via `opacity`
+# (default 85). State is exchanged as a plain percentage in the state files,
+# so `opacity 50%` and MOD+t round-trip cleanly.
+
+DEFAULT_TRANSPARENT=85
 STATE="/tmp/transparency-state"
 PERSISTENT="$HOME/.cache/transparency-state"
+LAST="$HOME/.cache/transparency-last"
+WINDOW_CLASSES="kitty st st-256color neovim yazi"  # Emacs handles itself via the state file
+
 mkdir -p "$HOME/.cache"
 
-# Initialize state
-if [ ! -f "$STATE" ]; then
+# Read current state, normalizing legacy opaque/transparent words
+read_state() {
+  if [ -f "$STATE" ]; then cat "$STATE"; else echo ""; fi
+}
+
+normalize() {
+  case "$1" in
+    opaque) echo "100" ;;
+    transparent|"") echo "" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+current=$(normalize "$(read_state)")
+if [ -z "$current" ]; then
   if [ -f "$PERSISTENT" ]; then
-    cp "$PERSISTENT" "$STATE"
-  else
-    echo "transparent" >"$STATE"
-    cp "$STATE" "$PERSISTENT"
+    current=$(normalize "$(cat "$PERSISTENT")")
   fi
 fi
+case "$current" in
+  ''|*[!0-9]*) current=$DEFAULT_TRANSPARENT ;;
+esac
 
-# Check picom
-if ! pgrep -x "picom" >/dev/null; then
-  exit 1
-fi
-
-# Collect windows
-kitty_windows=$(xdotool search --class "kitty" 2>/dev/null)
-emacs_windows=$(xdotool search --class "Emacs" 2>/dev/null)
-all_windows=$(printf "%s\n%s" "$kitty_windows" "$emacs_windows" | grep -v '^$')
-if [ -z "$all_windows" ]; then
-  exit 1
-fi
-
-# Decide direction from the state file (not a live xprop read, which is
-# often unset on a fresh window and caused the "lighter, then normal on
-# second press" bug)
-current_state=$(cat "$STATE" 2>/dev/null)
-if [ "$current_state" = "opaque" ]; then
-  opacity_uint32=$((75 * 42949672))
-  echo "transparent" >"$STATE"
-  cp "$STATE" "$PERSISTENT"
+if [ "$current" -ge 100 ]; then
+  # currently opaque -> return to the last transparent value
+  transparent=$(cat "$LAST" 2>/dev/null)
+  case "$transparent" in
+    ''|*[!0-9]*) transparent=$DEFAULT_TRANSPARENT ;;
+  esac
+  new=$transparent
 else
-  opacity_uint32=$((100 * 42949672))
-  echo "opaque" >"$STATE"
-  cp "$STATE" "$PERSISTENT"
+  # currently transparent -> save it, then go opaque
+  printf '%s' "$current" > "$LAST"
+  new=100
 fi
 
-# Apply to kitty + emacs
-echo "$all_windows" | while read -r window_id; do
-  xprop -id "$window_id" \
-    -f _NET_WM_WINDOW_OPACITY 32c \
-    -set _NET_WM_WINDOW_OPACITY "$opacity_uint32" \
-    2>/dev/null
-done
+printf '%s' "$new" > "$STATE"
+cp "$STATE" "$PERSISTENT"
+
+# Apply to windows. Emacs watches the state file and updates its own frames.
+if pgrep -x "picom" >/dev/null; then
+  opacity_uint32=$((new * 4294967295 / 100))
+  for cls in $WINDOW_CLASSES; do
+    xdotool search --class "$cls" 2>/dev/null | while read -r window_id; do
+      [ -n "$window_id" ] || continue
+      xprop -id "$window_id" \
+        -f _NET_WM_WINDOW_OPACITY 32c \
+        -set _NET_WM_WINDOW_OPACITY "$opacity_uint32" \
+        2>/dev/null
+    done
+  done
+fi
+
+exit 0
