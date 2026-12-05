@@ -415,6 +415,33 @@ sync_emacs() {
     grep -q 'pywall-reloaded' || true
 }
 # ─────────────────────────────────────────────
+# Theme browse snapshot/restore
+#
+# Browsing themes with wal rewrites the wal cache as the user moves
+# through the list. If the flow is aborted we must put the previously
+# applied palette back, so the last-hovered-but-never-chosen theme can
+# never be the one restored at boot.
+# ─────────────────────────────────────────────
+WAL_SNAP=""
+wal_snapshot() {
+  WAL_SNAP="$(mktemp -d)"
+  cp -a "$HOME/.cache/wal/." "$WAL_SNAP/" 2>/dev/null || true
+}
+wal_clear() {
+  [ -n "$WAL_SNAP" ] && rm -rf "$WAL_SNAP"
+  WAL_SNAP=""
+}
+wal_restore() {
+  [ -n "$WAL_SNAP" ] || return 0
+  [ -d "$WAL_SNAP" ] || return 0
+  rm -rf "$HOME/.cache/wal"
+  mkdir -p "$HOME/.cache/wal"
+  cp -a "$WAL_SNAP/." "$HOME/.cache/wal/" 2>/dev/null || true
+  rm -rf "$WAL_SNAP"
+  WAL_SNAP=""
+  refresh_terminal >/dev/null 2>&1 || true
+}
+# ─────────────────────────────────────────────
 # Apply wallpaper
 # ─────────────────────────────────────────────
 apply() {

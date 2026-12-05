@@ -20,11 +20,6 @@ WALL_DIR="$HOME/Pictures/wallpaper"
 LOADOUTS_DIR="$HOME/.config/scripts/loadouts"
 BANNERS_DIR="$HOME/.config/doom/banners"
 BANNERS_SUB="$BANNERS_DIR/loadouts"
-QM_CONF="$HOME/.config/qmmp/qmmp.conf"
-QM_SKINS="$HOME/.config/qmmp/skins"
-QM_LIB="$QM_SKINS/loadouts"
-QM_ACTIVE="$QM_SKINS/current.wsz"
-QM_MEMO="$HOME/.config/scripts/loadouts/.qmmp_active"
 FF_DIR="$HOME/.config/fastfetch"
 FF_LIB="$FF_DIR/layouts"
 FF_ACTIVE="$FF_DIR/config.jsonc"
@@ -32,7 +27,6 @@ FF_MEMO="$LOADOUTS_DIR/.ff_active"
 SELF="$(realpath "$0")"
 mkdir -p "$LOADOUTS_DIR"
 mkdir -p "$BANNERS_SUB"
-mkdir -p "$QM_LIB"
 mkdir -p "$FF_LIB"
 
 FZF_COLORS=(
@@ -67,94 +61,8 @@ set_banner() {
 		mv "$f" "$BANNERS_SUB/$(basename "$f")"
 	done
 }
-# QMMP skin helpers — "loadouts" folder approach, mirrors the banners
-# pattern. QMMP always points skin_path at a fixed file (current.wsz);
-# the real skins live by name in ~/.config/qmmp/skins/loadouts/. To change
-# the skin we just swap files: the chosen one becomes current.wsz, and the
-# old current.wsz is put back in the library under its real name. A small
-# memory file (QM_MEMO) records which real name is currently active so we
-# can restore it later. QMMP reads the skin at startup, so we restart it.
-qmmp_active_name() {
-	if [ -s "$QM_MEMO" ]; then
-		cat "$QM_MEMO"
-	else
-		# fallback: whatever qmmp.conf currently points at
-		qmmp_conf_skin
-	fi
-}
-qmmp_conf_skin() {
-	[ -f "$QM_CONF" ] || return 0
-	awk -F= '/^\[Skinned\]/{sec=1; next} /^\[/{sec=0} sec && /^skin_path=/{sub(/^skin_path=/,""); print}' "$QM_CONF" |
-		sed 's|.*/||'
-}
-# Move every top-level skin into the library, promote the currently
-# configured one to current.wsz, and point qmmp.conf at current.wsz.
-# Runs once (guarded by QM_MEMO existing).
-qmmp_ensure_lib() {
-	mkdir -p "$QM_LIB"
-	[ -f "$QM_MEMO" ] && return 0
-	local active
-	active="$(qmmp_conf_skin)"
-	[ -n "$active" ] || active="Edo_Shikaku.wsz"
-	if [ -f "$QM_SKINS/$active" ] && [ "$active" != "current.wsz" ]; then
-		mv -f "$QM_SKINS/$active" "$QM_ACTIVE"
-	elif [ -f "$QM_ACTIVE" ]; then
-		: # current.wsz already exists
-	else
-		mv -f "$QM_SKINS/$active" "$QM_ACTIVE"
-	fi
-	for f in "$QM_SKINS"/*.wsz; do
-		[ -f "$f" ] || continue
-		[ "$(basename "$f")" = "current.wsz" ] && continue
-		mv -f "$f" "$QM_LIB/$(basename "$f")"
-	done
-	if [ -f "$QM_CONF" ]; then
-		sed -i -e "/^\[Skinned\]/,/^\[/ s|^skin_path=.*|skin_path=$QM_ACTIVE|" "$QM_CONF"
-	fi
-	printf '%s' "$active" >"$QM_MEMO"
-}
-# Swap the chosen skin (real name) into place as current.wsz, return the
-# old one to the library, and restart qmmp if it was running.
-qmmp_activate() {
-	local name="$1" cur was_running=0
-	[ -n "$name" ] || return 0
-	qmmp_ensure_lib
-	cur="$(qmmp_active_name)"
-	[ "$name" = "$cur" ] && [ -f "$QM_ACTIVE" ] && return 0
-	# Swap synchronously — it's just two file moves, and doing it inline
-	# prevents a race where a second loadout read the memo mid-swap.
-	if [ -f "$QM_ACTIVE" ] && [ -n "$cur" ] && [ "$cur" != "$name" ]; then
-		# guard: if the old current.wsz isn't already in the library, keep a
-		# copy so we never lose a skin
-		if [ ! -f "$QM_LIB/$cur" ]; then
-			cp -f "$QM_ACTIVE" "$QM_LIB/$cur"
-		fi
-		mv -f "$QM_ACTIVE" "$QM_LIB/$cur"
-	fi
-	if [ -f "$QM_LIB/$name" ]; then
-		mv -f "$QM_LIB/$name" "$QM_ACTIVE"
-	fi
-	printf '%s' "$name" >"$QM_MEMO"
-	# QMMP caches the extracted skin in ~/.cache/qmmp/skinned/ and reuses it
-	# when only current.wsz's CONTENT changes (same filename). So the cache
-	# must be cleared on EVERY swap — even if qmmp isn't running now, the
-	# stale cache would be picked up on the next launch. Then restart qmmp
-	# (detached, so it can never block the picker) only if it's running.
-	rm -rf "$HOME/.cache/qmmp/skinned/skin"
-	if pgrep -x qmmp >/dev/null 2>&1; then
-		(
-			timeout 3 qmmp -q >/dev/null 2>&1
-			sleep 0.3
-			pkill -x qmmp >/dev/null 2>&1
-			sleep 0.3
-			setsid -f qmmp </dev/null >/dev/null 2>&1
-		) >/dev/null 2>&1 &
-		disown 2>/dev/null || true
-	fi
-	return 0
-}
-# Fastfetch config helpers — "layouts" folder approach, mirrors the banners
-# and qmmp skin pattern. Fastfetch always reads ~/.config/fastfetch/config.jsonc;
+# Fastfetch config helpers — "layouts" folder approach. Fastfetch always
+# reads ~/.config/fastfetch/config.jsonc;
 # the extra configs live by name in ~/.config/fastfetch/layouts/. To switch we
 # swap files: the chosen config becomes config.jsonc, and the old config.jsonc
 # goes back into the library under its real name. FF_MEMO records which name
@@ -189,7 +97,7 @@ ff_activate() {
 	return 0
 }
 write_loadout() {
-	local file="$1" src="$2" wall="$3" be="$4" th="$5" ban="$6" skin="$7" ff="$8"
+	local file="$1" src="$2" wall="$3" be="$4" th="$5" ban="$6" ff="$7"
 	{
 		printf 'source=%s\n' "$src"
 		if [ "$src" = theme ]; then
@@ -199,14 +107,13 @@ write_loadout() {
 			printf 'backend=%s\n' "$be"
 		fi
 		printf 'banner=%s\n' "$ban"
-		printf 'skin=%s\n' "$skin"
 		printf 'ff=%s\n' "$ff"
 	} >"$file"
 }
 load_loadout() {
 	local file="$1"
 	[ -f "$file" ] || return 1
-	local src wall be th ban skin ff
+	local src wall be th ban ff
 	LOADOUT_SILENT=1
 	src="$(cfg_get source "$file")"
 	[ -z "$src" ] && src=wallpaper
@@ -214,9 +121,8 @@ load_loadout() {
 	be="$(cfg_get backend "$file")"
 	th="$(cfg_get theme "$file")"
 	ban="$(cfg_get banner "$file")"
-	skin="$(cfg_get skin "$file")"
 	ff="$(cfg_get ff "$file")"
-	# The wallpaper (pywal pipeline) and the banner/skin/fastfetch swaps touch
+	# The wallpaper (pywal pipeline) and the banner/fastfetch swaps touch
 	# different dirs/files, so fire them all off in parallel and wait for the
 	# slowest one — total time becomes max() instead of the sum.
 	local pids=()
@@ -233,10 +139,6 @@ load_loadout() {
 	fi
 	if [ -n "$ban" ]; then
 		set_banner "$ban" &
-		pids+=("$!")
-	fi
-	if [ -n "$skin" ] && [ "$skin" != none ]; then
-		qmmp_activate "$skin" &
 		pids+=("$!")
 	fi
 	if [ -n "$ff" ] && [ "$ff" != none ]; then
@@ -388,8 +290,7 @@ stage_backend() {
 		"ctrl-n:accept" "" <<<"$data"
 }
 stage_theme() {
-	local cur="${1:-}"
-	local data
+	local cur="${1:-}" data out rc
 	data="$(
 		{
 			[ -n "$cur" ] && printf '%s\t%s\n' "$cur" "$cur"
@@ -402,9 +303,14 @@ stage_theme() {
 				done
 		}
 	)"
-	run_fzf \
+	# Browsing themes rewrites the wal cache live (the preview runs wal).
+	# Snapshot first so aborting leaves the previously applied theme
+	# untouched — otherwise the last hovered-but-never-chosen theme would
+	# be what gets restored at boot. Accepted themes are kept.
+	wal_snapshot
+	out="$(run_fzf \
 		" Theme " \
-		" [ theme ]  enter preview   C-n next   esc abort " \
+		" [ theme ]  enter preview   C-n pick   esc abort " \
 		"enter:execute-silent(\"$SELF\" --preview-theme {1}),ctrl-n:accept" \
 		"
 theme={1};
@@ -460,7 +366,16 @@ except Exception:
     print('no colors.json yet')
 \" 2>/dev/null
 " \
-		<<<"$data"
+		<<<"$data")"
+	rc=$?
+	if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
+		# aborted / nothing picked: put the previous theme back.
+		wal_restore
+		return "$rc"
+	fi
+	# accepted: the snapshot is the *chosen* theme state — keep it.
+	wal_clear
+	printf '%s' "$out" | cut -f1
 }
 stage_banner() {
 	local cur="${1:-}"
@@ -505,31 +420,6 @@ ueberzugpp cmd \
     2>/dev/null
 ' \
 		<<<"$data"
-}
-stage_skin() {
-	local cur="${1:-}" active
-	qmmp_ensure_lib
-	active="$(qmmp_active_name)"
-	[ -n "$active" ] && [ "$active" != none ] || active=""
-	local data
-	data="$(
-		{
-			printf 'none\tkeep current (no change)\n'
-			if [ -n "$active" ]; then
-				printf '%s\t%s  [current]\n' "$active" "$active"
-			fi
-			for f in "$QM_LIB"/*.wsz; do
-				[ -f "$f" ] || continue
-				s="$(basename "$f")"
-				[ "$s" = "$active" ] && continue
-				printf '%s\t%s\n' "$s" "$s"
-			done
-		}
-	)"
-	run_fzf \
-		" QMMP skin " \
-		" [ skin ]  enter pick   C-n next   esc abort " \
-		"ctrl-n:accept" "" <<<"$data"
 }
 stage_ff() {
 	local cur="${1:-}" active
@@ -589,7 +479,7 @@ stage_name() {
 # appending a stage_* function and a call in new_loadout/edit_loadout.
 # ─────────────────────────────────────────────
 new_loadout() {
-	local wall="" src="" be="" th="" ban="" skin="" ff="" name="" res="" file=""
+	local wall="" src="" be="" th="" ban="" ff="" name="" res="" file=""
 	res="$(stage_wallpaper)" || return 1
 	wall="$res"
 	res="$(stage_source)" || return 1
@@ -604,9 +494,6 @@ new_loadout() {
 	res="$(stage_banner)" || return 1
 	ban="$res"
 	set_banner "$ban"
-	res="$(stage_skin)" || return 1
-	skin="$res"
-	[ -n "$skin" ] && [ "$skin" != none ] && qmmp_activate "$skin"
 	res="$(stage_ff)" || return 1
 	ff="$res"
 	[ -n "$ff" ] && [ "$ff" != none ] && ff_activate "$ff"
@@ -617,7 +504,7 @@ new_loadout() {
 	done
 	name="${name//\//_}"
 	file="$LOADOUTS_DIR/$name.conf"
-	write_loadout "$file" "$src" "$wall" "$be" "$th" "$ban" "$skin" "$ff"
+	write_loadout "$file" "$src" "$wall" "$be" "$th" "$ban" "$ff"
 	printf '%s' "$file"
 }
 edit_loadout() {
@@ -625,7 +512,7 @@ edit_loadout() {
 	[ -f "$file" ] || return 1
 	local name
 	name="$(basename "$file" .conf)"
-	local cur_src cur_wall cur_be cur_th cur_ban cur_skin cur_ff
+	local cur_src cur_wall cur_be cur_th cur_ban cur_ff
 	local sel res rc wlab changed=0
 	cur_src="$(cfg_get source "$file")"
 	[ -z "$cur_src" ] && cur_src=wallpaper
@@ -633,7 +520,6 @@ edit_loadout() {
 	cur_be="$(cfg_get backend "$file")"
 	cur_th="$(cfg_get theme "$file")"
 	cur_ban="$(cfg_get banner "$file")"
-	cur_skin="$(cfg_get skin "$file")"
 	cur_ff="$(cfg_get ff "$file")"
 	while :; do
 		wlab="—"
@@ -650,7 +536,6 @@ edit_loadout() {
 					printf 'backend\tbackend — %s\n' "${cur_be:-—}"
 				fi
 				printf 'banner\tbanner — %s\n' "${cur_ban:-—}"
-				printf 'skin\tskin — %s\n' "${cur_skin:-—}"
 				printf 'fastfetch\tfastfetch — %s\n' "${cur_ff:-—}"
 			})")"
 		rc=$?
@@ -678,11 +563,6 @@ edit_loadout() {
 			cur_ban="$res"
 			set_banner "$cur_ban"
 			;;
-		skin)
-			res="$(stage_skin "$cur_skin")" || continue
-			cur_skin="$res"
-			[ -n "$cur_skin" ] && [ "$cur_skin" != none ] && qmmp_activate "$cur_skin"
-			;;
 		fastfetch)
 			res="$(stage_ff "$cur_ff")" || continue
 			cur_ff="$res"
@@ -691,7 +571,7 @@ edit_loadout() {
 		*) break ;;
 		esac
 		changed=1
-		write_loadout "$file" "$cur_src" "$cur_wall" "$cur_be" "$cur_th" "$cur_ban" "$cur_skin" "$cur_ff"
+		write_loadout "$file" "$cur_src" "$cur_wall" "$cur_be" "$cur_th" "$cur_ban" "$cur_ff"
 	done
 	# return 0 only if something was actually edited (so the caller reloads);
 	# pressing esc with no change returns 1 and skips the reload.
@@ -814,8 +694,6 @@ echo "  backend:  ${be:-—}";
 echo "  theme:    ${th:-—}";
 echo "  wallpaper: ${wall:-—}";
 echo "  banner:   ${ban:-—}";
-skn=$(grep "^skin=" "$f" 2>/dev/null | cut -d= -f2-);
-echo "  skin:     ${skn:-—}";
 fff=$(grep "^ff=" "$f" 2>/dev/null | cut -d= -f2-);
 echo "  fastfetch: ${fff:-—}";
 echo;
