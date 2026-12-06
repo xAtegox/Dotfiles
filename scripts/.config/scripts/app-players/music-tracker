@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""music-tracker - tiny MPD listening stats, a local "Spotify Wrapped".
+
+  music-tracker daemon        run the listener (start this at login)
+  music-tracker show [PERIOD] show your stats
+  music-tracker reset [-y]    archive a text summary, then wipe the database
+
+PERIOD: all (default) | month | year | YYYY | YYYY-MM
+
+Storage is aggregated per (month, artist, album, title), not one row per
+play, so the database stays tiny (kilobytes to a few MB) no matter how long
+it runs.
+"""
+import fcntl
+import os
+import re
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+DATA = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "music-tracker"
+DB = DATA / "stats.db"
+ARCHIVE = DATA / "archive"
+LOCK = DATA / "daemon.lock"
+
+POLL = 5      # seconds between mpc checks
+FLUSH = 60    # seconds between database writes
+SEP = "~~"
+FMT = SEP.join(["%artist%", "[%albumartist%|%artist%]", "%album%", "%title%", "%file%"])
+
+COLOR = sys.stdout.isatty()
+
+
+# ---------------------------------------------------------------- helpers
+def sty(text, code):
+    return f"\033[{code}m{text}\033[0m" if COLOR else str(text)
+
+
+def bold(t): return sty(t, "1")
+def dim(t): return sty(t, "2")
+def accent(t): return sty(t, "1;36")
+
+
+def fmt_time(s):
+    s = int(s)
+    if s < 60:
+        return f"{s}s"
+    h, m = s // 3600, (s % 3600) // 60
+    return f"{h}h {m:02d}m" if h else f"{m}m"
+
+
+def parse_dur(s):
+    try:
+        sec = 0
+        for p in s.split(":"):
+            sec = sec * 60 + int(p)
+        return sec
+    except ValueError:
+        return 0
+
+
+def mpc(*args):
+    try:
+        r = subprocess.run(["mpc", *args], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def db():
+    DATA.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB, timeout=10)
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS plays(
+               month TEXT, artist TEXT, album TEXT, title TEXT,
+               seconds REAL DEFAULT 0, plays INTEGER DEFAULT 0,
+               PRIMARY KEY(month, artist, album, title))"""
+    )
+    return conn
+
+
+# ----------------------------------------------------------------- daemon
+def current_song():
+    out = mpc("-f", FMT, "current")
+    if not out:
+        return None
+    p = out.split(SEP)
+    if len(p) != 5:
+        return None
+    artist, albart, album, title, f = p
+    title = title or Path(f).stem
+    artist = artist or albart or "Unknown Artist"
+    album = album or "Unknown Album"
+    return (artist, album, title)
+
+
+def daemon():
+    DATA.mkdir(parents=True, exist_ok=True)
+    lock = open(LOCK, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit("music-tracker daemon is already running")
+
+    conn = db()
+    pending = {}          # (month, artist, album, title) -> [seconds, plays]
+    stop = False
+
+    def on_signal(*_):
+        nonlocal stop
+        stop = True
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+
+    def flush():
+        if not pending:
+            return
+        rows = [(*k, v[0], v[1]) for k, v in pending.items()]
+        conn.executemany(
+            """INSERT INTO plays(month, artist, album, title, seconds, plays)
+               VALUES(?,?,?,?,?,?)
+               ON CONFLICT(month, artist, album, title) DO UPDATE SET
+                 seconds = seconds + excluded.seconds,
+                 plays   = plays   + excluded.plays""",
+            rows,
+        )
+        conn.commit()
+        pending.clear()
+
+    cur = None
+    listened = 0.0
+    counted = False
+    last_elapsed = 0
+    last = last_flush = time.monotonic()
+
+    while not stop:
+        time.sleep(POLL)
+        now = time.monotonic()
+        dt = min(now - last, POLL * 3)   # cap so suspend/sleep isn't counted
+        last = now
+
+        status = mpc("status") or ""
+        playing = "[playing]" in status
+
+        if playing:
+            song = current_song()
+            m = re.search(r"(\d+(?::\d+)+)/(\d+(?::\d+)+)", status)
+            elapsed = parse_dur(m.group(1)) if m else 0
+            dur = parse_dur(m.group(2)) if m else 0
+
+            if song:
+                if song != cur or elapsed + POLL < last_elapsed:
+                    # new track, or the same track started over (repeat)
+                    cur, listened, counted = song, 0.0, False
+                last_elapsed = elapsed
+                listened += dt
+
+                key = (datetime.now().strftime("%Y-%m"), *cur)
+                entry = pending.setdefault(key, [0.0, 0])
+                entry[0] += dt
+
+                threshold = max(10, min(dur * 0.5, 240)) if dur else 30
+                if not counted and listened >= threshold:
+                    entry[1] += 1
+                    counted = True
+
+        if stop or not playing or now - last_flush >= FLUSH:
+            flush()
+            last_flush = now
+
+    flush()
+
+
+# ------------------------------------------------------------------- show
+def where(conds):
+    return "WHERE " + " AND ".join(conds) if conds else ""
+
+
+def top_songs(conn, conds, params, n=10):
+    return conn.execute(
+        f"""SELECT title, artist, SUM(plays) p, SUM(seconds) s FROM plays
+            {where(conds + ['plays > 0'])}
+            GROUP BY artist, title ORDER BY p DESC, s DESC LIMIT {n}""",
+        params,
+    ).fetchall()
+
+
+def report(conn, conds, params, label, month_section=False):
+    w = where(conds)
+    secs, plays, nsongs, nart = conn.execute(
+        f"""SELECT COALESCE(SUM(seconds),0), COALESCE(SUM(plays),0),
+                   COUNT(DISTINCT artist || '|' || title), COUNT(DISTINCT artist)
+            FROM plays {w}""",
+        params,
+    ).fetchone()
+    if secs == 0 and plays == 0:
+        return f"No listening data for {label} yet."
+
+    L = []
+    L.append(accent(f"♪  Your music · {label}"))
+    L.append("")
+    L.append(f"{bold('Total time played')}   {fmt_time(secs)}")
+    L.append(f"{bold('Total plays')}          {int(plays)}  {dim(f'({nsongs} songs, {nart} artists)')}")
+
+    songs = top_songs(conn, conds, params)
+    if songs:
+        t, a, p, _ = songs[0]
+        L.append(f"{bold('Most played song')}     {t} {dim('· ' + a)} {dim(f'({int(p)}×)')}")
+
+    alb = conn.execute(
+        f"""SELECT album, COUNT(DISTINCT artist), MIN(artist), SUM(seconds) s FROM plays
+            {where(conds + ["album != 'Unknown Album'"])}
+            GROUP BY album ORDER BY s DESC LIMIT 1""",
+        params,
+    ).fetchone()
+    if alb:
+        name, n, art, s = alb
+        art = art if n == 1 else "Various artists"
+        L.append(f"{bold('Favourite album')}      {name} {dim('· ' + art + ' · ' + fmt_time(s))}")
+
+    arts = conn.execute(
+        f"""SELECT artist, SUM(seconds) s FROM plays {w}
+            GROUP BY artist ORDER BY s DESC LIMIT 5""",
+        params,
+    ).fetchall()
+    L.append("")
+    L.append(bold("Top artists"))
+    top = arts[0][1] or 1
+    for i, (a, s) in enumerate(arts, 1):
+        bar = "█" * max(1, round(20 * s / top))
+        L.append(f" {i}. {a[:28]:<28} {accent(bar)} {dim(fmt_time(s))}")
+
+    if songs:
+        L.append("")
+        L.append(bold("Top songs"))
+        for i, (t, a, p, s) in enumerate(songs, 1):
+            L.append(f"{i:>2}. {t[:34]:<34} {dim(a[:22]):<22} {int(p)}×")
+
+    if month_section:
+        month = datetime.now().strftime("%Y-%m")
+        ms = top_songs(conn, ["month = ?"], (month,))
+        if ms:
+            L.append("")
+            L.append(bold(f"Top songs of the month ({month})"))
+            for i, (t, a, p, s) in enumerate(ms, 1):
+                L.append(f"{i:>2}. {t[:34]:<34} {dim(a[:22]):<22} {int(p)}×")
+
+    return "\n".join(L)
+
+
+def build_report(conn, period=None):
+    period = (period or "all").lower()
+    now = datetime.now()
+    if period == "month":
+        period = now.strftime("%Y-%m")
+    elif period == "year":
+        period = now.strftime("%Y")
+
+    if period == "all":
+        return report(conn, [], (), "since last reset", month_section=True)
+    if re.fullmatch(r"\d{4}", period):
+        return report(conn, ["month LIKE ?"], (period + "-%",), period)
+    if re.fullmatch(r"\d{4}-\d{2}", period):
+        return report(conn, ["month = ?"], (period,), period)
+    sys.exit("PERIOD must be: all | month | year | YYYY | YYYY-MM")
+
+
+def show(args):
+    print(build_report(db(), args[0] if args else None))
+
+
+# ------------------------------------------------------------------ reset
+def reset(args):
+    global COLOR
+    conn = db()
+    if conn.execute("SELECT COUNT(*) FROM plays").fetchone()[0] == 0:
+        print("Nothing to reset.")
+        return
+    if not ({"-y", "--yes"} & set(args)):
+        if input("Archive a text summary and wipe all stats? [y/N] ").strip().lower() != "y":
+            print("Cancelled.")
+            return
+
+    COLOR = False
+    ARCHIVE.mkdir(parents=True, exist_ok=True)
+    out = ARCHIVE / f"{datetime.now():%Y-%m-%d_%H%M}.txt"
+    out.write_text(build_report(conn) + "\n")
+
+    conn.execute("DELETE FROM plays")
+    conn.commit()
+    conn.execute("VACUUM")
+    conn.close()
+    print(f"Reset done. Summary saved to {out}")
+
+
+# ------------------------------------------------------------------- main
+def main():
+    args = sys.argv[1:]
+    cmd = args[0] if args else "help"
+    rest = args[1:]
+    if cmd in ("daemon", "run", "start"):
+        daemon()
+    elif cmd == "show":
+        show(rest)
+    elif cmd == "reset":
+        reset(rest)
+    else:
+        print(__doc__)
+
+
+if __name__ == "__main__":
+    main()
