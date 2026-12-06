@@ -97,7 +97,7 @@ ff_activate() {
 	return 0
 }
 write_loadout() {
-	local file="$1" src="$2" wall="$3" be="$4" th="$5" ban="$6" ff="$7"
+	local file="$1" src="$2" wall="$3" be="$4" th="$5" ban="$6" ff="$7" kb="$8"
 	{
 		printf 'source=%s\n' "$src"
 		if [ "$src" = theme ]; then
@@ -108,12 +108,13 @@ write_loadout() {
 		fi
 		printf 'banner=%s\n' "$ban"
 		printf 'ff=%s\n' "$ff"
+		printf 'kb=%s\n' "$kb"
 	} >"$file"
 }
 load_loadout() {
 	local file="$1"
 	[ -f "$file" ] || return 1
-	local src wall be th ban ff
+	local src wall be th ban ff kb
 	LOADOUT_SILENT=1
 	src="$(cfg_get source "$file")"
 	[ -z "$src" ] && src=wallpaper
@@ -122,17 +123,18 @@ load_loadout() {
 	th="$(cfg_get theme "$file")"
 	ban="$(cfg_get banner "$file")"
 	ff="$(cfg_get ff "$file")"
+	kb="$(cfg_get kb "$file")"
 	# The wallpaper (pywal pipeline) and the banner/fastfetch swaps touch
 	# different dirs/files, so fire them all off in parallel and wait for the
 	# slowest one — total time becomes max() instead of the sum.
 	local pids=()
 	if [ "$src" = theme ] && [ -n "$th" ]; then
-		apply_theme "$th" &
+		apply_theme "$th" "$kb" &
 		pids+=("$!")
 	elif [ -n "$wall" ] && [ -f "$wall" ]; then
 		(
 			[ -z "$be" ] && be="$(cat "$HOME/.config/wal/backend" 2>/dev/null)" && [ -z "$be" ] && be=wal
-			apply "$wall" "$be"
+			apply "$wall" "$be" "$kb"
 			save_wallpaper_settings "$wall" "$be"
 		) &
 		pids+=("$!")
@@ -444,6 +446,67 @@ stage_ff() {
 		" [ fastfetch ]  enter pick   C-n next   esc abort " \
 		"ctrl-n:accept" "" <<<"$data"
 }
+stage_keyboard() {
+	local cur="${1:-}" res
+	local data
+	data="$(
+		{
+			printf 'auto\tauto — follow the wallpaper palette\n'
+			if [ -n "$cur" ]; then
+				printf '%s\t%s  [current]\n' "$cur" "$cur"
+			fi
+			printf 'type\ttype a hex colour…\n'
+		}
+	)"
+	res="$(run_fzf \
+		" Keyboard colour " \
+		" [ keyboard ]  enter pick   C-n next   esc abort " \
+		"ctrl-n:accept" "" <<<"$data")" || return $?
+	case "$res" in
+	auto)
+		printf 'auto'
+		return 0
+		;;
+	type) ;;
+	*)
+		# a previously-saved hex was picked straight off the list
+		printf '%s\n' "$res"
+		return 0
+		;;
+	esac
+	# Hex input mode — same query-into-tmp trick as stage_name.
+	local tmp="/tmp/loadouts_kb_$$"
+	local out hex
+	while :; do
+		: >"$tmp"
+		out="$(
+			fzf \
+				--query="${cur:-#}" \
+				--no-sort --reverse --style=full --border=sharp \
+				--border-label=" Hex colour " --border-label-pos=2 \
+				--no-scrollbar --padding="0,0" --prompt=" " --pointer="▌" --marker="●" \
+				--input-label=" hex " --preview-border=sharp --info=right \
+				"${FZF_COLORS[@]}" \
+				--bind="enter:execute-silent(printf %s {q} >\"$tmp\")+accept" \
+				--bind="esc:become(echo __BACK__)" \
+				</dev/null
+		)"
+		[ "$out" = __BACK__ ] && return 2
+		hex="$(cat "$tmp" 2>/dev/null | tr -cd '#0-9a-fA-F')"
+		if [[ "$hex" =~ ^#[0-9a-fA-F]{6}$ ]]; then
+			printf '%s\n' "$hex"
+			return 0
+		fi
+		if [[ "$hex" =~ ^[0-9a-fA-F]{6}$ ]]; then
+			printf '#%s\n' "$hex"
+			return 0
+		fi
+		notify-send \
+			"Loadout" \
+			"invalid colour: ${hex:-<empty>} — use #rrggbb" \
+			-t 1500
+	done
+}
 stage_name() {
 	local suggest="${1:-}"
 	local tmp="/tmp/loadouts_name_$$"
@@ -474,12 +537,12 @@ stage_name() {
 # ─────────────────────────────────────────────
 # Create / edit flow
 #
-# Stages: wallpaper → source → (backend | theme) → banner → name.
+# Stages: wallpaper → source → (backend | theme) → banner → keyboard → ff → name.
 # Each stage is a fresh fzf "tab" advanced with C-n. Add new stages by
 # appending a stage_* function and a call in new_loadout/edit_loadout.
 # ─────────────────────────────────────────────
 new_loadout() {
-	local wall="" src="" be="" th="" ban="" ff="" name="" res="" file=""
+	local wall="" src="" be="" th="" ban="" ff="" kb="" name="" res="" file=""
 	res="$(stage_wallpaper)" || return 1
 	wall="$res"
 	res="$(stage_source)" || return 1
@@ -494,6 +557,9 @@ new_loadout() {
 	res="$(stage_banner)" || return 1
 	ban="$res"
 	set_banner "$ban"
+	res="$(stage_keyboard "")" || return 1
+	kb="$res"
+	[ "$kb" = auto ] && kb=""
 	res="$(stage_ff)" || return 1
 	ff="$res"
 	[ -n "$ff" ] && [ "$ff" != none ] && ff_activate "$ff"
@@ -504,7 +570,7 @@ new_loadout() {
 	done
 	name="${name//\//_}"
 	file="$LOADOUTS_DIR/$name.conf"
-	write_loadout "$file" "$src" "$wall" "$be" "$th" "$ban" "$ff"
+	write_loadout "$file" "$src" "$wall" "$be" "$th" "$ban" "$ff" "$kb"
 	printf '%s' "$file"
 }
 edit_loadout() {
@@ -512,7 +578,7 @@ edit_loadout() {
 	[ -f "$file" ] || return 1
 	local name
 	name="$(basename "$file" .conf)"
-	local cur_src cur_wall cur_be cur_th cur_ban cur_ff
+	local cur_src cur_wall cur_be cur_th cur_ban cur_ff cur_kb
 	local sel res rc wlab changed=0
 	cur_src="$(cfg_get source "$file")"
 	[ -z "$cur_src" ] && cur_src=wallpaper
@@ -521,6 +587,7 @@ edit_loadout() {
 	cur_th="$(cfg_get theme "$file")"
 	cur_ban="$(cfg_get banner "$file")"
 	cur_ff="$(cfg_get ff "$file")"
+	cur_kb="$(cfg_get kb "$file")"
 	while :; do
 		wlab="—"
 		[ -n "$cur_wall" ] && wlab="$(basename "$cur_wall")"
@@ -536,6 +603,7 @@ edit_loadout() {
 					printf 'backend\tbackend — %s\n' "${cur_be:-—}"
 				fi
 				printf 'banner\tbanner — %s\n' "${cur_ban:-—}"
+				printf 'keyboard\tkeyboard — %s\n' "${cur_kb:-auto}"
 				printf 'fastfetch\tfastfetch — %s\n' "${cur_ff:-—}"
 			})")"
 		rc=$?
@@ -563,6 +631,11 @@ edit_loadout() {
 			cur_ban="$res"
 			set_banner "$cur_ban"
 			;;
+		keyboard)
+			res="$(stage_keyboard "$cur_kb")" || continue
+			cur_kb="$res"
+			[ "$cur_kb" = auto ] && cur_kb=""
+			;;
 		fastfetch)
 			res="$(stage_ff "$cur_ff")" || continue
 			cur_ff="$res"
@@ -571,7 +644,7 @@ edit_loadout() {
 		*) break ;;
 		esac
 		changed=1
-		write_loadout "$file" "$cur_src" "$cur_wall" "$cur_be" "$cur_th" "$cur_ban" "$cur_ff"
+		write_loadout "$file" "$cur_src" "$cur_wall" "$cur_be" "$cur_th" "$cur_ban" "$cur_ff" "$cur_kb"
 	done
 	# return 0 only if something was actually edited (so the caller reloads);
 	# pressing esc with no change returns 1 and skips the reload.
@@ -650,6 +723,7 @@ cleanup() {
 		/tmp/loadouts_*.sh \
 		/tmp/loadouts_kitty_*.conf \
 		/tmp/loadouts_name_$$ \
+		/tmp/loadouts_kb_$$ \
 		2>/dev/null
 }
 trap cleanup EXIT HUP INT QUIT TERM
@@ -696,6 +770,8 @@ echo "  wallpaper: ${wall:-—}";
 echo "  banner:   ${ban:-—}";
 fff=$(grep "^ff=" "$f" 2>/dev/null | cut -d= -f2-);
 echo "  fastfetch: ${fff:-—}";
+kb=$(grep "^kb=" "$f" 2>/dev/null | cut -d= -f2-);
+echo "  keyboard:  ${kb:-auto}";
 echo;
 if [ -n "$wall" ] && [ -f "$wall" ]; then
   ueberzugpp cmd -s "$SOCKET" -i walpreview -a add \

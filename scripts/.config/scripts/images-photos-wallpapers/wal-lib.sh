@@ -168,10 +168,16 @@ refresh_dunst() {
 # Keyboard backlight
 # ─────────────────────────────────────────────
 sync_keyboard_color() {
+  local manual="${1:-}"
   local colors_json="$HOME/.cache/wal/colors.json"
-  [ -f "$colors_json" ] || return
-  local accent
-  accent="$(python3 -c "
+  local accent=""
+  if [ -n "$manual" ] && [[ "$manual" =~ ^#[0-9a-fA-F]{6}$ ]]; then
+    # per-loadout override — use the colour exactly as given
+    accent="${manual:1}"
+  fi
+  if [ -z "$accent" ]; then
+    [ -f "$colors_json" ] || return
+    accent="$(python3 -c "
 import colorsys
 import json
 from pathlib import Path
@@ -179,17 +185,45 @@ try:
     data = json.loads(
         Path('$colors_json').read_text()
     )
-    c = data.get('colors', {}).get(
-        'color4',
-        '#000000'
-    ).lstrip('#')
-    r, g, b = (
-        int(c[i:i+2], 16) / 255.0
-        for i in (0, 2, 4)
+    colors = data.get('colors', {})
+    def to_rgb(c):
+        c = c.lstrip('#')
+        return (
+            int(c[i:i+2], 16) / 255.0
+            for i in (0, 2, 4)
+        )
+    # Pick the most vivid accent from the whole 16-color palette
+    # instead of always color4: on image backends pywal keeps the
+    # color4 slot near the same muted hue across wallpapers, which
+    # is why the keyboard barely changed before.
+    fallback = colors.get(
+        'color4', '#0a84ff'
     )
-    h, l, s = colorsys.rgb_to_hls(r, g, b)
-    l = 0.12
-    s = min(1.0, s * 1.6)
+    best = None
+    best_score = -1.0
+    for i in range(16):
+        c = colors.get(f'color{i}')
+        if not c:
+            continue
+        r, g, b = to_rgb(c)
+        if r == g == b:
+            continue
+        h, l, s = colorsys.rgb_to_hls(r, g, b)
+        if l < 0.18 or l > 0.92 or s < 0.10:
+            continue
+        score = s + 0.35 * l
+        if score > best_score:
+            best_score = score
+            best = (h, l, s)
+    if best is None:
+        r, g, b = to_rgb(fallback)
+        best = colorsys.rgb_to_hls(r, g, b)
+    h, l, s = best
+    # Saturated but controlled mid-tone: keeps each wallpaper's hue
+    # clearly distinct without going neon, and lets naturally muted
+    # palettes stay muted-ish instead of all being forced vivid.
+    s = min(0.8, max(0.35, s * 1.5))
+    l = 0.32
     r, g, b = colorsys.hls_to_rgb(h, l, s)
     print(
         f'{int(r*255):02x}'
@@ -199,6 +233,7 @@ try:
 except Exception:
     pass
 ")"
+  fi
   [ -n "$accent" ] || return
   asusctl -k low >/dev/null 2>&1
   asusctl aura effect static \
@@ -447,12 +482,13 @@ wal_restore() {
 apply() {
   local file="$1"
   local backend="$2"
+  local kb="${3:-}"
   [ -f "$file" ] || return 1
   set_static "$file"
   wal -i "$file" \
     --backend "$backend" \
     -t -n -q
-  sync_keyboard_color
+  sync_keyboard_color "$kb"
   for sock in "$XDG_RUNTIME_DIR"/nvim.*.0; do
     [ -S "$sock" ] || continue
     nvim --server "$sock" \
@@ -475,11 +511,12 @@ apply() {
 # ─────────────────────────────────────────────
 apply_theme() {
   local theme="$1"
+  local kb="${2:-}"
   echo "$theme" \
     >"$HOME/.cache/wal/last_theme"
   wal --theme "$theme" \
     -t -n -q
-  sync_keyboard_color
+  sync_keyboard_color "$kb"
   sync_emacs
   refresh_dwm
   if [ -z "${LOADOUT_SILENT:-}" ]; then
