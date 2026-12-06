@@ -1,0 +1,9 @@
+# Allow the logged-in user to read the JBL Quantum610 Wireless dongle's
+# hidraw node so dwmblocks can read the headset battery.
+#
+# Install:
+#   sudo cp 90-jbl-quantum610.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger
+# Then replug the USB dongle (or power-cycle the headset).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0ecb", ATTRS{idProduct}=="205c", MODE="0666"

@@ -1,0 +1,17 @@
+#!/bin/dash
+# One-time install of the udev rule that grants access to the JBL
+# Quantum610 dongle so the statusbar can read its battery.
+
+set -eu
+
+RULE="/etc/udev/rules.d/90-jbl-quantum610.rules"
+
+if [ "$(id -u)" -ne 0 ]; then
+  printf 'Run as root: sudo %s\n' "$0"
+  exit 1
+fi
+
+cp "/home/atego/.config/scripts/statusbar/90-jbl-quantum610.rules" "$RULE"
+udevadm control --reload-rules
+udevadm trigger
+echo "udev rule installed. Unplug/replug the JBL dongle."

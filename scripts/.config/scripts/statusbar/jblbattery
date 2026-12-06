@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""
+JBL Quantum610 Wireless battery for dwmblocks.
+
+The dongle (USB id 0ecb:205c) does NOT report battery through UPower,
+BlueZ or /sys — the only way to read it is HID feature reports on the
+vendor interface (usage page 0xFF13) of its hidraw node:
+
+    report 0x49 : battery percent, byte 1 = 0-100
+    report 0x68 : link status, byte 1 = 1 headset on / 0 off
+
+The dongle keeps answering 0x49 with the last level after the headset
+turns off, so 0x68 decides whether that level is live.
+
+This script prints the percent only while the headset's audio is actually
+in use (its sink or mic source reports RUNNING in PulseAudio/PipeWire),
+and prints nothing otherwise.
+
+Requires read access to the JBL hidraw node — install the udev rule in
+this directory (jblbattery-udev-install / 90-jbl-quantum610.rules).
+"""
+
+import fcntl
+import glob
+import os
+import subprocess
+import sys
+
+JBL_VID = 0x0ECB
+JBL_PID = 0x205C
+VENDOR_USAGE_PAGE = b"\x06\x13\xff"   # usage page 0xFF13 in the descriptor
+
+FEATURE_BATTERY = 0x49
+FEATURE_LINK = 0x68
+
+ICON = "\uf025"           # headphones glyph
+
+# _IOC(_IOC_READ|_IOC_WRITE, 'H', 0x07, len)
+def HIDIOCGFEATURE(length):
+    return (3 << 30) | (length << 16) | (ord("H") << 8) | 0x07
+
+
+def find_hidraw():
+    """Return the /dev/hidraw* node exposing the JBL vendor battery reports."""
+    for sys_path in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
+        try:
+            with open(os.path.join(sys_path, "device/uevent")) as f:
+                uevent = dict(l.strip().split("=", 1) for l in f if "=" in l)
+            with open(os.path.join(sys_path, "device/report_descriptor"), "rb") as f:
+                desc = f.read()
+        except OSError:
+            continue
+        try:
+            _, vid, pid = (int(x, 16) for x in uevent.get("HID_ID", "0:0:0").split(":"))
+        except ValueError:
+            continue
+        if vid == JBL_VID and pid == JBL_PID and VENDOR_USAGE_PAGE in desc:
+            return "/dev/" + os.path.basename(sys_path)
+    return None
+
+
+def get_feature(fd, report_id):
+    """Read one HID feature report; returns the full report (id + data)."""
+    buf = bytearray(8)
+    buf[0] = report_id
+    try:
+        n = fcntl.ioctl(fd, HIDIOCGFEATURE(len(buf)), buf, True)
+    except OSError:
+        return b""
+    return bytes(buf[:n])
+
+
+def battery_of(fd):
+    r = get_feature(fd, FEATURE_BATTERY)
+    if len(r) >= 2 and r[0] == FEATURE_BATTERY and 0 < r[1] <= 100:
+        return r[1]
+    return None
+
+
+def linked_of(fd):
+    r = get_feature(fd, FEATURE_LINK)
+    if len(r) >= 2 and r[0] == FEATURE_LINK:
+        return r[1] != 0
+    return None
+
+
+def jbl_in_use():
+    """True if the JBL is the currently selected (default) audio output."""
+    try:
+        sink = subprocess.run(["pactl", "get-default-sink"],
+                              capture_output=True, text=True).stdout
+    except OSError:
+        return False
+    return "JBL" in sink
+
+
+def notify_detail(linked, pct):
+    try:
+        subprocess.run(["notify-send", "JBL Quantum610",
+                        f"Powered: {'on' if linked else 'off'}\nBattery: {pct}%"])
+    except OSError:
+        pass
+
+
+def main():
+    node = find_hidraw()
+
+    if node is None or not jbl_in_use():
+        # No dongle, or the JBL isn't the selected audio output
+        print("")
+        return 0
+
+    try:
+        fd = os.open(node, os.O_RDWR | os.O_NONBLOCK)
+    except OSError:
+        # no device / permission denied (udev rule not installed)
+        print("")
+        return 0
+
+    pct = None
+    try:
+        linked = linked_of(fd)
+        pct = battery_of(fd)
+    except OSError:
+        linked = None
+    finally:
+        os.close(fd)
+
+    # pct is None or the headset is off/out of range (link==0)
+    if pct is None or linked is False:
+        print("")
+        return 0
+
+    print(f"{ICON} {pct}%")
+
+    if os.environ.get("BLOCK_BUTTON") == "3":
+        notify_detail(linked, pct)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
