@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# focus-follows-mouse-toggle — dwm's Mod+Ctrl+Shift+F.
+# Umbriel has no live IPC for this, so we flip the value in the included
+# ~/.config/umbriel/focus.toml and reload the config — reliable at runtime and
+# persistent across restarts.
+
+FOCUS_FILE="$HOME/.config/umbriel/focus.toml"
+
+cur="$(umbriel config get input.focus.follows_mouse 2>/dev/null || echo sloppy)"
+
+if [ "$cur" = "off" ]; then
+    new="sloppy"
+else
+    new="off"
+fi
+
+{
+    printf '# Focus-follows-mouse default. Mod+Ctrl+Shift+F flips this file (sloppy <-> off)\n'
+    printf '# and reloads Umbriel, so the toggle works reliably at runtime.\n'
+    printf '[input.focus]\n'
+    printf 'follows_mouse = "%s"\n' "$new"
+} >"$FOCUS_FILE"
+
+umbriel msg config-reload >/dev/null 2>&1 || true
+
+notify-send "Focus follows mouse" "$([ "$new" = sloppy ] && echo ON || echo OFF)"

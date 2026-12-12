@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# close-others-wayland — dwm Mod+Shift+Q: close every OTHER window on the
+# current tag, keeping the focused one. Pinned and scratchpad windows are left
+# alone.
+
+# Active workspace on the focused output ("Active workspace: <name>").
+ws="$(umbriel outputs 2>/dev/null | awk '
+  /^[A-Za-z0-9_.-]+.*"[^"]*"/ { foc = 0 }
+  /Focused: yes/ { foc = 1 }
+  foc && /Active workspace:/ { print $3; exit }
+')"
+[ -z "$ws" ] && exit 0
+
+# In the windows JSON, `focused` marks each workspace's focused window; on the
+# active workspace that is the globally focused one — keep it, close the rest.
+umbriel windows --json 2>/dev/null |
+  python3 -c '
+import json, sys
+try:
+    wins = json.load(sys.stdin)
+except Exception:
+    wins = []
+ws = sys.argv[1]
+for w in wins:
+    if w.get("workspace") != ws:
+        continue
+    if w.get("focused"):
+        continue
+    if w.get("pinned") or w.get("scratchpad"):
+        continue
+    print(w["id"])
+' "$ws" |
+  while read -r wid; do
+    [ -n "$wid" ] && umbriel msg window-close "$wid" >/dev/null 2>&1
+  done
+
+exit 0

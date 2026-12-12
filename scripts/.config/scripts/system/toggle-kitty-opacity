@@ -8,7 +8,7 @@ DEFAULT_TRANSPARENT=85
 STATE="/tmp/transparency-state"
 PERSISTENT="$HOME/.cache/transparency-state"
 LAST="$HOME/.cache/transparency-last"
-WINDOW_CLASSES="kitty st st-256color neovim yazi"  # Emacs handles itself via the state file
+WINDOW_CLASSES="kitty neovim yazi" # Emacs handles itself via the state file
 
 mkdir -p "$HOME/.cache"
 
@@ -19,9 +19,9 @@ read_state() {
 
 normalize() {
   case "$1" in
-    opaque) echo "100" ;;
-    transparent|"") echo "" ;;
-    *) echo "$1" ;;
+  opaque) echo "100" ;;
+  transparent | "") echo "" ;;
+  *) echo "$1" ;;
   esac
 }
 
@@ -32,23 +32,23 @@ if [ -z "$current" ]; then
   fi
 fi
 case "$current" in
-  ''|*[!0-9]*) current=$DEFAULT_TRANSPARENT ;;
+'' | *[!0-9]*) current=$DEFAULT_TRANSPARENT ;;
 esac
 
 if [ "$current" -ge 100 ]; then
   # currently opaque -> return to the last transparent value
   transparent=$(cat "$LAST" 2>/dev/null)
   case "$transparent" in
-    ''|*[!0-9]*) transparent=$DEFAULT_TRANSPARENT ;;
+  '' | *[!0-9]*) transparent=$DEFAULT_TRANSPARENT ;;
   esac
   new=$transparent
 else
   # currently transparent -> save it, then go opaque
-  printf '%s' "$current" > "$LAST"
+  printf '%s' "$current" >"$LAST"
   new=100
 fi
 
-printf '%s' "$new" > "$STATE"
+printf '%s' "$new" >"$STATE"
 cp "$STATE" "$PERSISTENT"
 
 # Apply to windows. Emacs watches the state file and updates its own frames.

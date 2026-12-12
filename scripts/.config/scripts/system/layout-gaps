@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# layout-gaps inc|dec|reset [step] — dwm Mod+G / Mod+Shift+G gaps control
+# (Wayland). Umbriel exposes the layout gap as a live runtime config value:
+#     umbriel config set layout.gap <0-500>
+# dwm used Mod+G to decrease (incrgaps -3) and Mod+Shift+G to increase.
+
+cur="$(umbriel config get layout.gap 2>/dev/null || echo 8)"
+step="${2:-3}"
+case "${1:-}" in
+inc)
+    new=$((cur + step))
+    [ "$new" -gt 500 ] && new=500
+    ;;
+dec)
+    new=$((cur - step))
+    [ "$new" -lt 0 ] && new=0
+    ;;
+reset)
+    new=8
+    ;;
+*)
+    echo "usage: $0 inc|dec|reset [step]" >&2
+    exit 1
+    ;;
+esac
+
+umbriel config set layout.gap "$new" 2>/dev/null
+# no notification on gap changes
+exit 0

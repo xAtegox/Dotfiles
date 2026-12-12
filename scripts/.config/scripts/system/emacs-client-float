@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# emacs-client-float — Wayland-safe wrapper for the dwm Mod+E bind:
+# spawn a bigger, floating Emacs client frame (daemon must be running; the
+# Noctalia `started` hook starts `emacs --daemon`).
+
+exec emacsclient -c -F '((name . "Emacs Client") (title . "Emacs Client") (width . 110) (height . 53))'

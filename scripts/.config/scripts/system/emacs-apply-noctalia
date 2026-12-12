@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# emacs-apply-noctalia — switch Doom Emacs to the Noctalia (bar) theme on
+# Wayland, with the 16 ANSI term colors taken from pywal (~/.cache/wal).
+#
+# REPLACES any other theme (disables my-kitty etc.) so Emacs matches the bar.
+# On X11/dwm nothing runs (guard below), leaving the pywal/my-kitty setup as-is.
+
+[ -n "${WAYLAND_DISPLAY:-}" ] || exit 0
+
+THEME_FILE="$HOME/.config/doom/themes/noctalia-theme.el"
+[ -f "$THEME_FILE" ] || exit 1
+
+for _ in 1 2 3 4 5 6 7 8; do
+    if emacsclient -e '(progn
+      (mapc (lambda (th) (unless (eq th (quote noctalia)) (disable-theme th)))
+            custom-enabled-themes)
+      (load-theme (quote noctalia) t)
+      ;; ANSI 16 = pywal (the wallpaper theme only sets a few colours),
+      ;; everything else comes from the bar/noctalia theme.
+      (let ((f "~/.cache/wal/colors.json"))
+        (when (file-exists-p f)
+          (let* ((data (json-parse-string
+                        (with-temp-buffer
+                          (insert-file-contents f)
+                          (buffer-string))))
+                 (cols (gethash "colors" data)))
+            (dotimes (i 16)
+              (let ((hex (gethash (format "color%d" i) cols))
+                    (f (intern (format "term-color-%d" i))))
+                (when hex
+                  (unless (facep f) (copy-face (quote default) f))
+                  (set-face-foreground f hex))))))))' >/dev/null 2>&1; then
+        exit 0
+    fi
+    sleep 0.5
+done
+exit 1

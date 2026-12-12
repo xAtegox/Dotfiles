@@ -28,12 +28,13 @@ import sys
 
 JBL_VID = 0x0ECB
 JBL_PID = 0x205C
-VENDOR_USAGE_PAGE = b"\x06\x13\xff"   # usage page 0xFF13 in the descriptor
+VENDOR_USAGE_PAGE = b"\x06\x13\xff"  # usage page 0xFF13 in the descriptor
 
 FEATURE_BATTERY = 0x49
 FEATURE_LINK = 0x68
 
-ICON = "\uf025"           # headphones glyph
+ICON = "\uf025"  # headphones glyph
+
 
 # _IOC(_IOC_READ|_IOC_WRITE, 'H', 0x07, len)
 def HIDIOCGFEATURE(length):
@@ -87,8 +88,9 @@ def linked_of(fd):
 def jbl_in_use():
     """True if the JBL is the currently selected (default) audio output."""
     try:
-        sink = subprocess.run(["pactl", "get-default-sink"],
-                              capture_output=True, text=True).stdout
+        sink = subprocess.run(
+            ["pactl", "get-default-sink"], capture_output=True, text=True
+        ).stdout
     except OSError:
         return False
     return "JBL" in sink
@@ -96,8 +98,13 @@ def jbl_in_use():
 
 def notify_detail(linked, pct):
     try:
-        subprocess.run(["notify-send", "JBL Quantum610",
-                        f"Powered: {'on' if linked else 'off'}\nBattery: {pct}%"])
+        subprocess.run(
+            [
+                "notify-send",
+                "JBL Quantum610",
+                f"Powered: {'on' if linked else 'off'}\nBattery: {pct}%",
+            ]
+        )
     except OSError:
         pass
 
@@ -128,7 +135,7 @@ def main():
 
     # pct is None or the headset is off/out of range (link==0)
     if pct is None or linked is False:
-        print("")
+        print("N/A")
         return 0
 
     print(f"{ICON} {pct}%")
@@ -141,3 +148,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

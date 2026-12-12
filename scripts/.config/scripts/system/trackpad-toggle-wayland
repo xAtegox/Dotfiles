@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# trackpad-toggle-wayland — Wayland replacement for the X11 `trackpad-toggle`
+# (xinput is X11-only). On Umbriel, the touchpad is enabled/disabled through the
+# compositor's runtime config override:
+#     umbriel config set input.touchpad.enabled true|false
+# The last state is kept in ~/.cache/touchpad_state so it can be restored at the
+# start of every session (Noctalia `started` hook runs `$0 --restore`).
+
+STATE_FILE="$HOME/.cache/touchpad_state"
+mkdir -p "$(dirname "$STATE_FILE")"
+
+get_state() {
+    umbriel config get input.touchpad.enabled 2>/dev/null || true
+}
+
+apply() {
+    local want="$1"
+    local cur
+    cur="$(get_state)"
+    [ -z "$want" ] && return 0
+    [ "$cur" = "$want" ] && return 0
+    umbriel config set input.touchpad.enabled "$want" 2>/dev/null
+}
+
+case "${1:-}" in
+--restore)
+    # Session-start restore: re-apply the persisted state.
+    if [ -f "$STATE_FILE" ]; then
+        apply "$(cat "$STATE_FILE")"
+    fi
+    ;;
+--status)
+    get_state
+    ;;
+--set)
+    case "${2:-}" in
+    on)   apply true;  printf 'on\n'  >"$STATE_FILE"; notify-send "Touchpad enabled" ;;
+    off)  apply false; printf 'off\n' >"$STATE_FILE"; notify-send "Touchpad disabled" ;;
+    *)
+        echo "usage: $0 --set on|off" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+*)
+    if [ "$(get_state)" = "true" ]; then
+        apply false
+        printf 'off\n' >"$STATE_FILE"
+        notify-send "Touchpad disabled"
+    else
+        apply true
+        printf 'on\n' >"$STATE_FILE"
+        notify-send "Touchpad enabled"
+    fi
+    ;;
+esac

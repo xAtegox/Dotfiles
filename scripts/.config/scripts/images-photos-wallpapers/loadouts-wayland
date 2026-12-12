@@ -1,0 +1,1139 @@
+#!/usr/bin/env bash
+# loadouts-wayland — atego
+# ─────────────────────────────────────────────
+# Wayland port of the X11 `loadouts` manager.
+#
+# Changes for Umbriel/Wayland:
+#   * Wallpaper is drawn by Noctalia (`noctalia msg wallpaper-set`), not feh.
+#   * Image previews use kitty's `icat` instead of ueberzugpp (X11-only).
+#   * The apply pipeline keeps wal (custom colors), keyboard backlight, emacs,
+#     nvim and kitty, but drops xrdb / xdotool / feh / dunst.
+#   * `--apply <wallpaper>` is the entry point for Noctalia's
+#     `wallpaper_changed` hook, so any wallpaper change auto-applies the
+#     matching loadout (each wallpaper has exactly one loadout).
+#
+# Everything else — stages, keybinds (C-n next / C-c create / C-e edit /
+# C-l load / C-d delete), the .conf format, banners and fastfetch — works
+# exactly like the dwm version.
+# ─────────────────────────────────────────────
+DIR="$(dirname "$(realpath "$0")")"
+WAL_LAST="$DIR/wal_last.txt"
+source "$DIR/wal-lib.sh"
+
+WALL_DIR="$HOME/Pictures/wallpaper"
+LOADOUTS_DIR="$HOME/.config/scripts/loadouts"
+BANNERS_DIR="$HOME/.config/doom/banners"
+BANNERS_SUB="$BANNERS_DIR/loadouts"
+FF_DIR="$HOME/.config/fastfetch"
+FF_LIB="$FF_DIR/layouts"
+FF_ACTIVE="$FF_DIR/config.jsonc"
+FF_MEMO="$LOADOUTS_DIR/.ff_active"
+SELF="$(realpath "$0")"
+mkdir -p "$LOADOUTS_DIR"
+mkdir -p "$BANNERS_SUB"
+mkdir -p "$FF_LIB"
+
+# Short-time guard: avoids applying the same wallpaper twice when both the
+# picker and Noctalia's wallpaper_changed hook fire for one change.
+GUARD="$HOME/.cache/wal/loadouts_applied"
+applied_recently() {
+    local path="$1"
+    [ -f "$GUARD" ] || return 1
+    [[ "$(cat "$GUARD" 2>/dev/null)" == "$path" ]] || return 1
+    local mtime now
+    mtime="$(stat -c %Y "$GUARD" 2>/dev/null || echo 0)"
+    now="$(date +%s)"
+    [ $((now - mtime)) -lt 6 ]
+}
+mark_applied() { printf '%s\n' "$1" >"$GUARD"; }
+
+FZF_COLORS=(
+	--color="bg:-1,bg+:#161916,fg:#888880,fg+:#c0c0ba"
+	--color="hl:#6a7d5e,hl+:#8aaa74"
+	--color="border:#333630,preview-border:#333630"
+	--color="prompt:#8aaa74,pointer:#8aaa74,marker:#6a7d5e"
+	--color="input-label:#3a4436,preview-label:#3a4436,label:#3a4436"
+	--color="info:#3a4436,spinner:#8aaa74"
+)
+# ─────────────────────────────────────────────
+# Helpers
+# ─────────────────────────────────────────────
+cfg_get() {
+	awk -F= -v k="$1" '$1==k {sub(/^[^=]*=/,""); print}' "$2"
+}
+# Image preview for kitty terminals (used inside fzf --preview).
+icat_preview() {
+	local f="$1"
+	[ -f "$f" ] || return 0
+	if [ -n "${FZF_PREVIEW_COLUMNS:-}" ] && command -v kitty >/dev/null 2>&1; then
+		kitty +kittens icat --silent --transfer-mode=memory \
+			--place "${FZF_PREVIEW_COLUMNS}x${FZF_PREVIEW_LINES}@0,0" "$f" 2>/dev/null || true
+	fi
+}
+# Active banner = the one file directly in $BANNERS_DIR.
+# Anything else in there is parked in $BANNERS_SUB so doom's
+# dashboard picks up exactly the chosen one. Emacs hot-reloads.
+set_banner() {
+	local name="$1"
+	[ -n "$name" ] || return 1
+	if [ -f "$BANNERS_SUB/$name" ]; then
+		mv "$BANNERS_SUB/$name" "$BANNERS_DIR/$name"
+	fi
+	for f in "$BANNERS_DIR"/*.xpm; do
+		[ -f "$f" ] || continue
+		[ "$(basename "$f")" = "$name" ] && continue
+		mv "$f" "$BANNERS_SUB/$(basename "$f")"
+	done
+}
+# Fastfetch config helpers — same swap approach as the X11 version.
+ff_active_name() {
+	if [ -s "$FF_MEMO" ]; then
+		cat "$FF_MEMO"
+	else
+		echo ""
+	fi
+}
+ff_activate() {
+	local name="$1" cur
+	[ -n "$name" ] || return 0
+	cur="$(ff_active_name)"
+	[ "$name" = "$cur" ] && [ -f "$FF_ACTIVE" ] && return 0
+	if [ -f "$FF_ACTIVE" ]; then
+		local park="${cur:-base}"
+		if [ ! -f "$FF_LIB/$park.jsonc" ]; then
+			cp -f "$FF_ACTIVE" "$FF_LIB/$park.jsonc"
+		fi
+		mv -f "$FF_ACTIVE" "$FF_LIB/$park.jsonc"
+	fi
+	if [ -f "$FF_LIB/$name.jsonc" ]; then
+		mv -f "$FF_LIB/$name.jsonc" "$FF_ACTIVE"
+	fi
+	printf '%s' "$name" >"$FF_MEMO"
+	return 0
+}
+# ────────────────────────────────────────────
+# Wayland apply pipeline (keeps wal custom colours; no xrdb/feh/xdotool)
+# ─────────────────────────────────────────────
+refresh_kitty() {
+	# Re-render the Noctalia themes (kitty bar chrome, umbriel, doom emacs) and
+	# run their hooks: kitty is reloaded (picks up pywal ANSI + bar chrome),
+	# Emacs gets the bar theme with pywal ANSI. The 16 wal colours were already
+	# written above and are only the ANSI source.
+	noctalia msg templates-apply >/dev/null 2>&1 || true
+	if [ -f "$HOME/.cache/wal/sequences" ]; then
+		for pts in /dev/pts/*; do
+			[ -w "$pts" ] &&
+				cat "$HOME/.cache/wal/sequences" >"$pts" 2>/dev/null &
+		done
+		wait
+	fi
+}
+# Neovim follows the same colors as kitty/bar: its background/foreground/cursor
+# come from the Noctalia surface palette (kitty's bar.conf), while the 16 ANSI
+# stay pywal — exactly how kitty is themed. We patch the wal vim palette
+# (which neopywal reads) and re-apply the theme through the server socket.
+refresh_nvim() {
+	local bar="$HOME/.config/kitty/themes/bar.conf"
+	local palette="$HOME/.cache/wal/colors-wal.vim"
+	if [ -f "$bar" ] && [ -f "$palette" ]; then
+		local bg fg cur
+		bg="$(awk '/^background[[:space:]]/{print $2; exit}' "$bar")"
+		fg="$(awk '/^foreground[[:space:]]/{print $2; exit}' "$bar")"
+		cur="$(awk '/^cursor[[:space:]]/{print $2; exit}' "$bar")"
+		[ -n "$bg" ] && sed -i "s/^let background.*/let background = \"$bg\"/" "$palette"
+		[ -n "$fg" ] && sed -i "s/^let foreground.*/let foreground = \"$fg\"/" "$palette"
+		[ -n "$cur" ] && sed -i "s/^let cursor.*/let cursor = \"$cur\"/" "$palette"
+	fi
+	for sock in "$XDG_RUNTIME_DIR"/nvim.*.0; do
+		[ -S "$sock" ] || continue
+		nvim --server "$sock" \
+			--remote-send \
+			':colorscheme neopywal-dark<CR>' \
+			2>/dev/null
+	done
+}
+# Emacs theming is handled entirely by the noctalia-emacs template hook above;
+# do not let wal-lib's X11 ewal/pywal sync fight it on Wayland.
+sync_emacs() { :; }
+apply_wall() {
+	local file="$1"
+	local backend="$2"
+	local kb="${3:-}"
+	[ -f "$file" ] || return 1
+	# Let the shell draw the wallpaper; only push when it differs.
+	local cur
+	cur="$(noctalia msg wallpaper-get 2>/dev/null | tail -1)"
+	if [ "$cur" != "$file" ]; then
+		noctalia msg wallpaper-set "$file" >/dev/null 2>&1
+	fi
+	wal -i "$file" \
+		--backend "$backend" \
+		-t -n -q
+	sync_keyboard_color "$kb"
+	refresh_nvim
+	sync_emacs
+	refresh_kitty
+	save_wallpaper_settings "$file" "$backend"
+	echo "$file" >"$WAL_LAST"
+	if [ -z "${LOADOUT_SILENT:-}" ]; then
+		notify-send \
+			"Wallpaper" \
+			"$(basename "$file")" \
+			-t 3000
+	fi
+}
+apply_theme_wl() {
+	local theme="$1"
+	local kb="${2:-}"
+	echo "$theme" \
+		>"$HOME/.cache/wal/last_theme"
+	wal --theme "$theme" \
+		-t -n -q
+	sync_keyboard_color "$kb"
+	refresh_nvim
+	sync_emacs
+	refresh_kitty
+	if [ -z "${LOADOUT_SILENT:-}" ]; then
+		notify-send \
+			"Theme" \
+			"$theme" \
+			-t 3000
+	fi
+}
+write_loadout() {
+	local file="$1" src="$2" wall="$3" be="$4" th="$5" ban="$6" ff="$7" kb="$8"
+	{
+		printf 'source=%s\n' "$src"
+		if [ "$src" = theme ]; then
+			printf 'theme=%s\n' "$th"
+		else
+			printf 'wallpaper=%s\n' "$wall"
+			printf 'backend=%s\n' "$be"
+		fi
+		printf 'banner=%s\n' "$ban"
+		printf 'ff=%s\n' "$ff"
+		printf 'kb=%s\n' "$kb"
+	} >"$file"
+}
+load_loadout() {
+	local file="$1"
+	[ -f "$file" ] || return 1
+	local src wall be th ban ff kb
+	LOADOUT_SILENT=1
+	src="$(cfg_get source "$file")"
+	[ -z "$src" ] && src=wallpaper
+	wall="$(cfg_get wallpaper "$file")"
+	be="$(cfg_get backend "$file")"
+	th="$(cfg_get theme "$file")"
+	ban="$(cfg_get banner "$file")"
+	ff="$(cfg_get ff "$file")"
+	kb="$(cfg_get kb "$file")"
+	local pids=()
+	if [ "$src" = theme ] && [ -n "$th" ]; then
+		apply_theme_wl "$th" "$kb" &
+		pids+=("$!")
+	elif [ -n "$wall" ] && [ -f "$wall" ]; then
+		(
+			[ -z "$be" ] && be="$(cat "$HOME/.config/wal/backend" 2>/dev/null)" && [ -z "$be" ] && be=wal
+			apply_wall "$wall" "$be" "$kb"
+		) &
+		pids+=("$!")
+	fi
+	if [ -n "$ban" ]; then
+		set_banner "$ban" &
+		pids+=("$!")
+	fi
+	if [ -n "$ff" ] && [ "$ff" != none ]; then
+		ff_activate "$ff" &
+		pids+=("$!")
+	fi
+	for pid in "${pids[@]}"; do
+		wait "$pid" 2>/dev/null
+	done
+}
+delete_loadout() {
+	local file="$1"
+	[ -f "$file" ] || return 1
+	rm -f "$file"
+	notify-send \
+		"Loadout" \
+		"deleted $(basename "$file" .conf)" \
+		-t 1500
+}
+# ─────────────────────────────────────────────
+# Look up the loadout for a wallpaper (each wallpaper has one)
+# ────────────────────────────────────────────
+find_loadout_for_wallpaper() {
+	local wall="$1" f
+	[ -f "$wall" ] || return 1
+	while IFS= read -r f; do
+		[ -f "$f" ] || continue
+		if [ "$(cfg_get wallpaper "$f")" = "$wall" ]; then
+			printf '%s\n' "$f"
+			return 0
+		fi
+	done < <(find -L "$LOADOUTS_DIR" -maxdepth 1 -type f -name '*.conf' 2>/dev/null | sort)
+	return 1
+}
+# ─────────────────────────────────────────────
+# --apply : used by the Noctalia wallpaper_changed hook and after setting a
+# wallpaper from this picker. Applies the matching loadout (custom colours).
+# ─────────────────────────────────────────────
+apply_for_wallpaper() {
+	local wall="$1"
+	if applied_recently "$wall"; then
+		return 0
+	fi
+	mark_applied "$wall"
+	local found
+	found="$(find_loadout_for_wallpaper "$wall")"
+	if [ -n "$found" ]; then
+		LOADOUT_SILENT=1 load_loadout "$found"
+	else
+		# No loadout for this wallpaper: refresh the wal palette anyway so
+		# nvim/emacs/kitty keep following the wallpaper.
+		local be
+		be="$(cat "$HOME/.config/wal/backend" 2>/dev/null)"
+		[ -z "$be" ] && be=wal
+		apply_wall "$wall" "$be" ""
+	fi
+}
+# ─────────────────────────────────────────────
+# List mode
+# ─────────────────────────────────────────────
+print_loadout_list() {
+	find -L "$LOADOUTS_DIR" -maxdepth 1 -type f -name '*.conf' 2>/dev/null |
+		sort |
+		while IFS= read -r f; do
+			printf '%s\t%s\n' "$f" "$(basename "$f" .conf)"
+		done
+}
+if [[ "$1" == "--list-loadouts" ]]; then
+	print_loadout_list
+	exit 0
+fi
+# ─────────────────────────────────────────────
+# Theme preview (live-check while picking)
+# ─────────────────────────────────────────────
+if [[ "$1" == "--preview-theme" ]]; then
+	[[ "$2" == __* ]] && exit 0
+	wal --theme "$2" -t -n -q 2>/dev/null
+	refresh_kitty
+	exit 0
+fi
+# ─────────────────────────────────────────────
+# Headless modes (used by the Noctalia wallpaper_changed hook / --restore)
+# ─────────────────────────────────────────────
+case "${1:-}" in
+--apply)
+	apply_for_wallpaper "${2:-}"
+	exit 0
+	;;
+--restore)
+	RESTORE_WALL="$(cat "$WAL_LAST" 2>/dev/null)"
+	if [ -n "$RESTORE_WALL" ] && [ -f "$RESTORE_WALL" ]; then
+		apply_for_wallpaper "$RESTORE_WALL"
+	fi
+	exit 0
+	;;
+esac
+# ─────────────────────────────────────────────
+# Generic fzf stage picker (same as the X11 version)
+# ─────────────────────────────────────────────
+run_fzf() {
+	local label="$1" plabel="$2" binds="$3" preview="$4" data
+	data="$(cat)"
+	local -a fzfargs=(
+		--no-sort --reverse --style=full --border=sharp --ansi
+		--border-label="$label" --border-label-pos=2
+		--no-scrollbar --padding="0,0" --prompt=" " --pointer="▌" --marker="●"
+		--input-label=" " --preview-label="$plabel" --preview-border=sharp
+		--info=right --delimiter=$'\t' --with-nth=2
+		"${FZF_COLORS[@]}"
+		--bind="esc:become(echo __BACK__),${binds}"
+	)
+	if [ -n "$preview" ]; then
+		fzfargs+=(--preview="$preview" --preview-window="right:48%:nowrap")
+	fi
+	local out
+	out="$(fzf "${fzfargs[@]}" <<<"$data")"
+	case "$out" in
+	__BACK__) return 2 ;;
+	"") return 1 ;;
+	esac
+	printf '%s' "$out" | cut -f1
+}
+# ─────────────────────────────────────────────
+# Stages
+# ─────────────────────────────────────────────
+stage_wallpaper() {
+	local cur="${1:-}"
+	local data
+	data="$(
+		{
+			[ -n "$cur" ] && [ -f "$cur" ] &&
+				printf '%s\t%s\n' "$cur" "$(basename "$cur")"
+			find -L "$WALL_DIR" -type f \( \
+				-iname '*.jpg' -o -iname '*.png' -o -iname '*.jpeg' \
+				\) 2>/dev/null |
+				sort |
+				while IFS= read -r f; do
+					[ "$f" = "$cur" ] && continue
+					printf '%s\t%s\n' "$f" "$(basename "$f")"
+				done
+		}
+	)"
+	run_fzf \
+		" Wallpaper " \
+		" [ wallpaper ]  enter pick   C-n next   esc abort " \
+		"ctrl-n:accept" \
+		'f={1};
+if [ -n "${FZF_PREVIEW_COLUMNS:-}" ] && [ -f "$f" ] && command -v kitty >/dev/null 2>&1; then
+  kitty +kittens icat --silent --transfer-mode=memory --place="${FZF_PREVIEW_COLUMNS}x${FZF_PREVIEW_LINES}@0,0" "$f" 2>/dev/null
+fi
+' \
+		<<<"$data"
+}
+stage_source() {
+	local cur="${1:-}"
+	local data
+	data="$(
+		{
+			[ "$cur" = wallpaper ] &&
+				printf 'wallpaper\twallpaper — pywal from the image\n'
+			[ "$cur" = theme ] &&
+				printf 'theme\tcustom theme — a pywal scheme\n'
+			[ "$cur" != wallpaper ] &&
+				printf 'wallpaper\twallpaper — pywal from the image\n'
+			[ "$cur" != theme ] &&
+				printf 'theme\tcustom theme — a pywal scheme\n'
+		}
+	)"
+	run_fzf \
+		" Source " \
+		" [ source ]  enter pick   C-n next   esc abort " \
+		"ctrl-n:accept" "" <<<"$data"
+}
+stage_backend() {
+	local cur="${1:-}"
+	local data
+	data="$(
+		{
+			[ -n "$cur" ] && printf '%s\t%s\n' "$cur" "$cur"
+			for b in "${BACKENDS[@]}"; do
+				[ "$b" = "$cur" ] && continue
+				printf '%s\t%s\n' "$b" "$b"
+			done
+		}
+	)"
+	run_fzf \
+		" Backend " \
+		" [ backend ]  enter pick   C-n next   esc abort " \
+		"ctrl-n:accept" "" <<<"$data"
+}
+stage_theme() {
+	local cur="${1:-}" data out rc
+	data="$(
+		{
+			printf '__new_theme__\t＋  create a new custom theme…\n'
+			printf '__edit_theme__\t✎  edit the current theme%s…\n' "${cur:+: $cur}"
+			[ -n "$cur" ] && printf '%s\t%s\n' "$cur" "$cur"
+			wal --theme 2>/dev/null |
+				grep -oP '(?<=- )[\w\.-]+' |
+				sort |
+				while IFS= read -r t; do
+					[ "$t" = "$cur" ] && continue
+					printf '%s\t%s\n' "$t" "$t"
+				done
+		}
+	)"
+	# Browsing themes rewrites the wal cache live (the preview runs wal).
+	# Snapshot first so aborting leaves the previously applied theme
+	# untouched — otherwise the last hovered-but-never-chosen theme would
+	# be what gets restored at boot. Accepted themes are kept.
+	wal_snapshot
+	out="$(run_fzf \
+		" Theme " \
+		" [ theme ]  enter preview   C-n pick   esc abort " \
+		"enter:execute-silent(\"$SELF\" --preview-theme {1}),ctrl-n:accept" \
+		"
+theme={1};
+if [[ \"\$theme\" != __* ]]; then
+  wal --theme \"\$theme\" -t -n -q 2>/dev/null;
+fi;
+python3 -c \"
+import json
+from pathlib import Path
+try:
+    data = json.loads(
+        Path('$HOME/.cache/wal/colors.json').read_text()
+    )
+    sp = data.get('special', {})
+    cols = list(data.get('colors', {}).values())
+    bg = sp.get('background', '#000000')
+    fg = sp.get('foreground', '#ffffff')
+    def block(c):
+        r = int(c[1:3], 16)
+        g = int(c[3:5], 16)
+        b = int(c[5:7], 16)
+        lum = (
+            0.299*r +
+            0.587*g +
+            0.114*b
+        )
+        tc = (
+            '0;0;0'
+            if lum > 140
+            else '255;255;255'
+        )
+        return (
+            f'\\\\033[48;2;{r};{g};{b}m'
+            f'\\\\033[38;2;{tc}m'
+            f' {c} \\\\033[0m'
+        )
+    print()
+    print('  special')
+    print('  ' + block(bg) + '  background')
+    print('  ' + block(fg) + '  foreground')
+    print()
+    print('  colors')
+    for i, c in enumerate(cols[:8]):
+        c2 = (
+            cols[i+8]
+            if i+8 < len(cols)
+            else c
+        )
+        print(
+            f'  {block(c)} color{i:<2}  '
+            f'{block(c2)} color{i+8}'
+        )
+    print()
+except Exception:
+    print('no colors.json yet')
+\" 2>/dev/null
+" \
+		<<<"$data")"
+	rc=$?
+	if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
+		# aborted / nothing picked: put the previous theme back.
+		wal_restore
+		return "$rc"
+	fi
+	case "$out" in
+	__new_theme__|__edit_theme__)
+		# run the colour editor; it saves + applies the scheme itself.
+		local th
+		th="$(theme_flow "$out" "$cur")"
+		rc=$?
+		if [ "$rc" -ne 0 ] || [ -z "$th" ]; then
+			wal_restore
+			return 1
+		fi
+		wal_clear
+		printf '%s' "$th"
+		return 0
+		;;
+	esac
+	# accepted: the snapshot is the *chosen* theme state — keep it.
+	wal_clear
+	printf '%s' "$out" | cut -f1
+}
+stage_banner() {
+	local cur="${1:-}"
+	local data
+	data="$(
+		{
+			if [ -n "$cur" ]; then
+				[ -f "$BANNERS_DIR/$cur" ] &&
+					printf '%s\t%s  [active]\n' "$cur" "$cur"
+				[ -f "$BANNERS_SUB/$cur" ] &&
+					printf '%s\t%s\n' "$cur" "$cur"
+			fi
+			for f in "$BANNERS_DIR"/*.xpm; do
+				[ -f "$f" ] || continue
+				b="$(basename "$f")"
+				[ "$b" = "$cur" ] && continue
+				printf '%s\t%s  [active]\n' "$b" "$b"
+			done
+			for f in "$BANNERS_SUB"/*.xpm; do
+				[ -f "$f" ] || continue
+				b="$(basename "$f")"
+				[ "$b" = "$cur" ] && continue
+				printf '%s\t%s\n' "$b" "$b"
+			done
+		}
+	)"
+	run_fzf \
+		" Emacs banner " \
+		" [ banner ]  enter pick   C-n next   esc abort " \
+		"ctrl-n:accept" \
+		'f=$BANNERS_DIR/{1};
+[ -f "$f" ] || f=$BANNERS_SUB/{1};
+if [ -n "${FZF_PREVIEW_COLUMNS:-}" ] && [ -f "$f" ] && command -v kitty >/dev/null 2>&1; then
+  kitty +kittens icat --silent --transfer-mode=memory --place="${FZF_PREVIEW_COLUMNS}x${FZF_PREVIEW_LINES}@0,0" "$f" 2>/dev/null
+fi
+' \
+		<<<"$data"
+}
+stage_ff() {
+	local cur="${1:-}" active
+	active="$(ff_active_name)"
+	[ -n "$active" ] && [ "$active" != none ] || active=""
+	local data
+	data="$(
+		{
+			if [ -n "$active" ]; then
+				printf '%s\t%s  [current]\n' "$active" "$active"
+			fi
+			for f in "$FF_LIB"/*.jsonc; do
+				[ -f "$f" ] || continue
+				s="$(basename "$f" .jsonc)"
+				[ "$s" = "$active" ] && continue
+				printf '%s\t%s\n' "$s" "$s"
+			done
+		}
+	)"
+	run_fzf \
+		" Fastfetch config " \
+		" [ fastfetch ]  enter pick   C-n next   esc abort " \
+		"ctrl-n:accept" "" <<<"$data"
+}
+stage_keyboard() {
+	local cur="${1:-}" res
+	local data
+	data="$(
+		{
+			printf 'auto\tauto — follow the wallpaper palette\n'
+			if [ -n "$cur" ]; then
+				printf '%s\t%s  [current]\n' "$cur" "$cur"
+			fi
+			printf 'type\ttype a hex colour…\n'
+		}
+	)"
+	res="$(run_fzf \
+		" Keyboard colour " \
+		" [ keyboard ]  enter pick   C-n next   esc abort " \
+		"ctrl-n:accept" "" <<<"$data")" || return $?
+	case "$res" in
+	auto)
+		printf 'auto'
+		return 0
+		;;
+	type) ;;
+	*)
+		# a previously-saved hex was picked straight off the list
+		printf '%s\n' "$res"
+		return 0
+		;;
+	esac
+	# Hex input mode — same query-into-tmp trick as stage_name.
+	prompt_hex " Hex colour " "${cur:-#}"
+}
+stage_name() {
+	local suggest="${1:-}"
+	local tmp="/tmp/loadouts_name_$$"
+	: >"$tmp"
+	local out
+	out="$(
+		fzf \
+			--query="$suggest" \
+			--no-sort --reverse --style=full --border=sharp \
+			--border-label=" Name " --border-label-pos=2 \
+			--no-scrollbar --padding="0,0" --prompt=" " --pointer="▌" --marker="●" \
+			--input-label=" name " --preview-border=sharp --info=right \
+			"${FZF_COLORS[@]}" \
+			--bind="enter:execute-silent(printf %s {q} >$tmp)+accept" \
+			--bind="esc:become(echo __BACK__)" \
+			</dev/null
+	)"
+	case "$out" in
+	__BACK__) return 2 ;;
+	esac
+	local name
+	name="$(cat "$tmp" 2>/dev/null)"
+	name="${name#"${name%%[![:space:]]*}"}"
+	name="${name%"${name##*[![:space:]]}"}"
+	[ -n "$name" ] || return 1
+	printf '%s' "$name"
+}
+# ────────────────────────────────────────────
+# Theme editor (unchanged from the X11 version)
+# ─────────────────────────────────────────────
+prompt_hex() {
+	local label="$1" cur="${2:-#}" tmp out hex
+	tmp="/tmp/loadouts_hex_$$"
+	while :; do
+		: >"$tmp"
+		out="$(
+			fzf \
+				--query="$cur" \
+				--no-sort --reverse --style=full --border=sharp \
+				--border-label="$label" --border-label-pos=2 \
+				--no-scrollbar --padding="0,0" --prompt=" " --pointer="▌" --marker="●" \
+				--input-label=" hex " --preview-border=sharp --info=right \
+				"${FZF_COLORS[@]}" \
+				--bind="enter:execute-silent(printf %s {q} >\"$tmp\")+accept" \
+				--bind="esc:become(echo __BACK__)" \
+				</dev/null
+		)"
+		[ "$out" = __BACK__ ] && return 2
+		hex="$(cat "$tmp" 2>/dev/null | tr -cd '#0-9a-fA-F')"
+		if [[ "$hex" =~ ^#[0-9a-fA-F]{6}$ ]]; then
+			printf '%s\n' "$hex"
+			return 0
+		fi
+		if [[ "$hex" =~ ^[0-9a-fA-F]{6}$ ]]; then
+			printf '#%s\n' "$hex"
+			return 0
+		fi
+		notify-send \
+			"Theme" \
+			"invalid colour: ${hex:-<empty>} — use #rrggbb" \
+			-t 1500
+	done
+}
+theme_get() {
+	# theme_get <json> <background|foreground|cursor|colorN>
+	python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+key = sys.argv[2]
+if key in ("background", "foreground", "cursor"):
+    print(d.get("special", {}).get(key, "#000000"))
+else:
+    print(d.get("colors", {}).get(key, "#000000"))
+' "$1" "$2"
+}
+theme_set() {
+	# theme_set <json> <slot> <hex>
+	python3 - "$1" "$2" "$3" <<'PYEOF'
+import json, sys
+p, key, val = sys.argv[1], sys.argv[2], sys.argv[3]
+d = json.load(open(p))
+if key in ("background", "foreground", "cursor"):
+    d.setdefault("special", {})[key] = val
+else:
+    d.setdefault("colors", {})[key] = val
+json.dump(d, open(p, "w"), indent=2)
+PYEOF
+}
+theme_color_data() {
+	local json="$1"
+	python3 - "$json" <<'PYEOF'
+import json, sys
+from pathlib import Path
+d = json.loads(Path(sys.argv[1]).read_text())
+def block(c):
+    c = c or "#000000"
+    r = int(c[1:3], 16)
+    g = int(c[3:5], 16)
+    b = int(c[5:7], 16)
+    lum = 0.299*r + 0.587*g + 0.114*b
+    tc = "30" if lum > 140 else "97"
+    return f"\033[48;2;{r};{g};{b}m\033[{tc}m {c} \033[0m"
+special = d.get("special", {})
+colors = d.get("colors", {})
+def hexof(key):
+    if key in ("background", "foreground", "cursor"):
+        return special.get(key, "#000000")
+    return colors.get(key, "#000000")
+slots = [
+    ("background", "background   — terminal bg · shell / bar bg"),
+    ("foreground", "foreground   — text fg · shell / bar fg"),
+    ("cursor",     "cursor       — kitty cursor"),
+    ("color0",  "color0  black        — shell background / border"),
+    ("color1",  "color1  red          — urgent"),
+    ("color2",  "color2  green        — selection"),
+    ("color3",  "color3  yellow / orange"),
+    ("color4",  "color4  blue         — accent / urls"),
+    ("color5",  "color5  magenta / purple"),
+    ("color6",  "color6  cyan / teal"),
+    ("color7",  "color7  white        — bar text"),
+    ("color8",  "color8  bright black — border"),
+    ("color9",  "color9  bright red"),
+    ("color10", "color10 bright green"),
+    ("color11", "color11 bright yellow"),
+    ("color12", "color12 bright blue"),
+    ("color13", "color13 bright magenta"),
+    ("color14", "color14 bright cyan"),
+    ("color15", "color15 bright white"),
+]
+print("__DONE__\t✓  done — save this theme")
+for key, desc in slots:
+    print(f"{key}\t{block(hexof(key))}  {desc}")
+PYEOF
+}
+theme_color_editor() {
+	local json="$1" out rc slot hex curhex
+	while :; do
+		out="$(theme_color_data "$json" | run_fzf \
+			" Theme colours " \
+			" [ theme colours ]  enter edit hex   esc abort " \
+			"enter:accept" "")"
+		rc=$?
+		[ "$rc" -ne 0 ] && return "$rc"
+		[ -z "$out" ] && return 1
+		case "$out" in
+		__DONE__) return 0 ;;
+		__BACK__) return 2 ;;
+		esac
+		slot="$out"
+		curhex="$(theme_get "$json" "$slot")"
+		hex="$(prompt_hex "  $slot  " "$curhex")"
+		rc=$?
+		[ "$rc" -ne 0 ] && continue
+		theme_set "$json" "$slot" "$hex"
+		wal --theme "$json" -t -n -q 2>/dev/null
+		refresh_kitty
+	done
+}
+theme_file_path() {
+	local name="$1" d py
+	for d in "$HOME/.config/wal/colorschemes/dark" "$HOME/.config/wal/colorschemes/light"; do
+		[ -f "$d/$name.json" ] && { printf '%s\n' "$d/$name.json"; return 0; }
+	done
+	py="$(python3 -c 'import pywal.settings as s; print(s.MODULE_DIR)' 2>/dev/null)"
+	[ -n "$py" ] || py="/usr/lib/python3.14/site-packages/pywal"
+	for d in "$py/colorschemes/dark" "$py/colorschemes/light"; do
+		[ -f "$d/$name.json" ] && { printf '%s\n' "$d/$name.json"; return 0; }
+	done
+	return 1
+}
+theme_flow() {
+	local action="$1" cur="$2" name="" src tmp
+	if [ "$action" = __edit_theme__ ]; then
+		name="$cur"
+		[ -n "$name" ] && theme_file_path "$name" >/dev/null 2>&1 || name="$(
+			cat "$HOME/.cache/wal/last_theme" 2>/dev/null
+		)"
+		[ -n "$name" ] && theme_file_path "$name" >/dev/null 2>&1 || name=""
+		src=""
+		[ -n "$name" ] && src="$(theme_file_path "$name")"
+		[ -n "$src" ] || src="$HOME/.cache/wal/colors.json"
+	else
+		src="$HOME/.cache/wal/colors.json"
+	fi
+	[ -f "$src" ] || {
+		notify-send "Theme" "no palette yet — apply a theme or wallpaper first" -t 2000
+		return 1
+	}
+	tmp="$(mktemp /tmp/loadouts_theme_XXXXXX.json)"
+	cp "$src" "$tmp"
+	theme_color_editor "$tmp" || {
+		rm -f "$tmp"
+		return 1
+	}
+	if [ -z "$name" ]; then
+		name="$(stage_name "")" || {
+			rm -f "$tmp"
+			return 1
+		}
+		name="${name//\//-}"
+		name="${name// /-}"
+		name="$(printf '%s' "$name" | tr -cd '[:alnum:]_.-')"
+		[ -n "$name" ] || {
+			notify-send "Theme" "name must be letters / digits / _ . -" -t 2000
+			rm -f "$tmp"
+			return 1
+		}
+	fi
+	local bri=dark sp
+	sp="$(theme_file_path "$name")" 2>/dev/null
+	[ -n "$sp" ] || sp="$src"
+	case "$sp" in
+	*/light/*) bri=light ;;
+	esac
+	mkdir -p "$HOME/.config/wal/colorschemes/$bri"
+	cp "$tmp" "$HOME/.config/wal/colorschemes/$bri/$name.json"
+	rm -f "$tmp"
+	wal --theme "$name" -t -n -q
+	refresh_kitty
+	printf '%s' "$name"
+	return 0
+}
+# ─────────────────────────────────────────────
+# Create / edit flow
+# ─────────────────────────────────────────────
+new_loadout() {
+	local wall="" src="" be="" th="" ban="" ff="" kb="" name="" res="" file=""
+	res="$(stage_wallpaper)" || return 1
+	wall="$res"
+	res="$(stage_source)" || return 1
+	src="$res"
+	if [ "$src" = theme ]; then
+		res="$(stage_theme)" || return 1
+		th="$res"
+	else
+		res="$(stage_backend)" || return 1
+		be="$res"
+	fi
+	res="$(stage_banner)" || return 1
+	ban="$res"
+	set_banner "$ban"
+	res="$(stage_keyboard "")" || return 1
+	kb="$res"
+	[ "$kb" = auto ] && kb=""
+	res="$(stage_ff)" || return 1
+	ff="$res"
+	[ -n "$ff" ] && [ "$ff" != none ] && ff_activate "$ff"
+	while :; do
+		name="$(stage_name "")" || return 1
+		[ -n "$name" ] && break
+		notify-send "Loadout" "name can't be empty" -t 1200
+	done
+	name="${name//\//_}"
+	file="$LOADOUTS_DIR/$name.conf"
+	write_loadout "$file" "$src" "$wall" "$be" "$th" "$ban" "$ff" "$kb"
+	printf '%s' "$file"
+}
+edit_loadout() {
+	local file="$1"
+	[ -f "$file" ] || return 1
+	local name
+	name="$(basename "$file" .conf)"
+	local cur_src cur_wall cur_be cur_th cur_ban cur_ff cur_kb
+	local sel res rc wlab changed=0
+	cur_src="$(cfg_get source "$file")"
+	[ -z "$cur_src" ] && cur_src=wallpaper
+	cur_wall="$(cfg_get wallpaper "$file")"
+	cur_be="$(cfg_get backend "$file")"
+	cur_th="$(cfg_get theme "$file")"
+	cur_ban="$(cfg_get banner "$file")"
+	cur_ff="$(cfg_get ff "$file")"
+	cur_kb="$(cfg_get kb "$file")"
+	while :; do
+		wlab="—"
+		[ -n "$cur_wall" ] && wlab="$(basename "$cur_wall")"
+		sel="$(run_fzf \
+			" Edit $name " \
+			" [ edit ]  enter pick   esc done " \
+			"enter:accept" "" <<<"$({
+				printf 'source\tsource — %s\n' "$cur_src"
+				printf 'wallpaper\twallpaper — %s\n' "$wlab"
+				if [ "$cur_src" = theme ]; then
+					printf 'theme\ttheme — %s\n' "${cur_th:-—}"
+				else
+					printf 'backend\tbackend — %s\n' "${cur_be:-—}"
+				fi
+				printf 'banner\tbanner — %s\n' "${cur_ban:-—}"
+				printf 'keyboard\tkeyboard — %s\n' "${cur_kb:-auto}"
+				printf 'fastfetch\tfastfetch — %s\n' "${cur_ff:-—}"
+			})")"
+		rc=$?
+		[ "$rc" -ne 0 ] && break
+		[ -z "$sel" ] && break
+		case "$sel" in
+		wallpaper)
+			res="$(stage_wallpaper "$cur_wall")" || continue
+			cur_wall="$res"
+			;;
+		source)
+			res="$(stage_source "$cur_src")" || continue
+			cur_src="$res"
+			;;
+		backend)
+			res="$(stage_backend "$cur_be")" || continue
+			cur_be="$res"
+			;;
+		theme)
+			res="$(stage_theme "$cur_th")" || continue
+			cur_th="$res"
+			;;
+		banner)
+			res="$(stage_banner "$cur_ban")" || continue
+			cur_ban="$res"
+			set_banner "$cur_ban"
+			;;
+		keyboard)
+			res="$(stage_keyboard "$cur_kb")" || continue
+			cur_kb="$res"
+			[ "$cur_kb" = auto ] && cur_kb=""
+			;;
+		fastfetch)
+			res="$(stage_ff "$cur_ff")" || continue
+			cur_ff="$res"
+			[ -n "$cur_ff" ] && [ "$cur_ff" != none ] && ff_activate "$cur_ff"
+			;;
+		*) break ;;
+		esac
+		changed=1
+		write_loadout "$file" "$cur_src" "$cur_wall" "$cur_be" "$cur_th" "$cur_ban" "$cur_ff" "$cur_kb"
+	done
+	[ "$changed" = 1 ]
+}
+# ─────────────────────────────────────────────
+# Spawn kitty (smaller than gif-test, less tall)
+# ─────────────────────────────────────────────
+if [[ "$1" != "--inside" ]]; then
+	SCREEN_W=1920
+	SCREEN_H=1080
+	SCREEN_X=0
+	SCREEN_Y=0
+	# Try the focused output's usable area from `umbriel outputs`.
+	local_geometry="$(
+		umbriel outputs 2>/dev/null |
+		awk '
+			/^[A-Za-z0-9_.-]+.*"[^"]*"/ { foc = 0 }
+			/Focused: yes/ { foc = 1 }
+			foc && /Usable area:/ { gsub(/.*Usable area: /, ""); print; exit }
+		'
+	)"
+	if [[ "$local_geometry" =~ ^([0-9]+)x([0-9]+)\+([0-9]+)\+([0-9]+)$ ]]; then
+		SCREEN_W=${BASH_REMATCH[1]}
+		SCREEN_H=${BASH_REMATCH[2]}
+		SCREEN_X=${BASH_REMATCH[3]}
+		SCREEN_Y=${BASH_REMATCH[4]}
+	fi
+	FONT_W=8
+	FONT_H=16
+	COLS=$((SCREEN_W * 58 / 100 / FONT_W))
+	ROWS=$((SCREEN_H * 35 / 100 / FONT_H))
+	[ "$COLS" -lt 80 ] && COLS=80
+	[ "$ROWS" -lt 12 ] && ROWS=12
+	POS_X=$((SCREEN_X + (SCREEN_W - COLS * FONT_W) / 2))
+	POS_Y=$((SCREEN_Y + (SCREEN_H - ROWS * FONT_H) / 2))
+	WAL_SEQ="$HOME/.cache/wal/sequences"
+	WAL_KITTY="$HOME/.cache/wal/colors-kitty.conf"
+	KITTY_CONF="/tmp/loadouts_kitty_$$.conf"
+	{
+		printf '# wal colors\n'
+		[ -f "$WAL_KITTY" ] &&
+			cat "$WAL_KITTY"
+		printf 'allow_remote_control yes\n'
+		printf 'font_size 10\n'
+		printf 'confirm_os_window_close 0\n'
+		printf 'initial_window_width %sc\n' "$COLS"
+		printf 'initial_window_height %sc\n' "$ROWS"
+		printf 'remember_window_size no\n'
+		printf 'placement_strategy top-left\n'
+		printf 'window_padding_width 5\n'
+		printf 'window_margin_width 0\n'
+	} >"$KITTY_CONF"
+	LAUNCHER="/tmp/loadouts_$$.sh"
+	{
+		printf '#!/usr/bin/env bash\n'
+		if [ -f "$WAL_SEQ" ]; then
+			printf 'cat "%s" 2>/dev/null\n' "$WAL_SEQ"
+		fi
+		printf 'exec "%s" --inside\n' "$SELF"
+	} >"$LAUNCHER"
+	chmod +x "$LAUNCHER"
+	exec kitty \
+		--class "loadouts" \
+		--title "Loadouts" \
+		--position "${POS_X}x${POS_Y}" \
+		--config "$KITTY_CONF" \
+		-e "$LAUNCHER"
+fi
+shift
+# ─────────────────────────────────────────────
+# Cleanup (clear kitty graphics on exit)
+# ─────────────────────────────────────────────
+cleanup() {
+	if command -v kitty >/dev/null 2>&1; then
+		kitty +kittens icat --clear 2>/dev/null || true
+	fi
+	rm -f \
+		/tmp/loadouts_*.sh \
+		/tmp/loadouts_kitty_*.conf \
+		/tmp/loadouts_name_$$ \
+		/tmp/loadouts_kb_$$ \
+		/tmp/loadouts_hex_$$ \
+		/tmp/loadouts_theme_*.json \
+		2>/dev/null
+}
+trap cleanup EXIT HUP INT QUIT TERM
+
+# ─────────────────────────────────────────────
+# Main menu
+# ─────────────────────────────────────────────
+while true; do
+	RES="$(
+		"$SELF" --list-loadouts |
+			fzf \
+				--no-sort --reverse --style=full --border=sharp \
+				--border-label=" Loadouts " --border-label-pos=2 \
+				--no-scrollbar --padding="0,0" --prompt=" " --pointer="▌" --marker="●" \
+				--input-label=" " \
+				--preview-label=" C-c create   C-e edit   C-l load   C-d delete " \
+				--preview-border=sharp --info=right \
+				--delimiter=$'\t' --with-nth=2 \
+				"${FZF_COLORS[@]}" \
+				--preview='
+f={1};
+src=$(grep "^source=" "$f" 2>/dev/null | cut -d= -f2-);
+[ -z "$src" ] && src=wallpaper;
+wall=$(grep "^wallpaper=" "$f" 2>/dev/null | cut -d= -f2-);
+th=$(grep "^theme=" "$f" 2>/dev/null | cut -d= -f2-);
+be=$(grep "^backend=" "$f" 2>/dev/null | cut -d= -f2-);
+ban=$(grep "^banner=" "$f" 2>/dev/null | cut -d= -f2-);
+echo "  {2}";
+echo "  source:   $src";
+echo "  backend:  ${be:-—}";
+echo "  theme:    ${th:-—}";
+echo "  wallpaper: ${wall:-—}";
+echo "  banner:   ${ban:-—}";
+fff=$(grep "^ff=" "$f" 2>/dev/null | cut -d= -f2-);
+echo "  fastfetch: ${fff:-—}";
+kb=$(grep "^kb=" "$f" 2>/dev/null | cut -d= -f2-);
+echo "  keyboard:  ${kb:-auto}";
+echo;
+if [ -n "$wall" ] && [ -f "$wall" ] && [ -n "${FZF_PREVIEW_COLUMNS:-}" ] && command -v kitty >/dev/null 2>&1; then
+  kitty +kittens icat --silent --transfer-mode=memory --place="${FZF_PREVIEW_COLUMNS}x${FZF_PREVIEW_LINES}@0,0" "$wall" 2>/dev/null
+fi
+' \
+				--preview-window="right:48%:nowrap" \
+				--bind="ctrl-c:become(echo __CREATE__)" \
+				--bind="ctrl-e:become(echo __EDIT__ {1})" \
+				--bind="ctrl-l:become(echo __LOAD__ {1})" \
+				--bind="ctrl-d:become(echo __DELETE__ {1})" \
+				--bind="enter:become(echo __LOAD__ {1})" \
+				--bind="esc:become(echo __QUIT__)"
+	)"
+	case "$RES" in
+	"" | __QUIT__)
+		break
+		;;
+	__CREATE__)
+		F="$(new_loadout)"
+		if [ -n "$F" ] && [ -f "$F" ]; then
+			LOADOUT_SILENT=1 load_loadout "$F"
+			notify-send \
+				"Loadout" \
+				"created $(basename "$F" .conf)" \
+				-t 2000
+		fi
+		;;
+	__EDIT__*)
+		F="${RES#__EDIT__ }"
+		if [ -n "$F" ]; then
+			edit_loadout "$F" && LOADOUT_SILENT=1 load_loadout "$F"
+		fi
+		;;
+	__LOAD__*)
+		F="${RES#__LOAD__ }"
+		if [ -n "$F" ]; then
+			src="$(cfg_get source "$F")"
+			wall="$(cfg_get wallpaper "$F")"
+			if [ "$src" = wallpaper ] && [ -n "$wall" ] && [ -f "$wall" ]; then
+				# Set via the shell (fires the wallpaper_changed hook) and
+				# apply directly — the guard dedupes the hook's re-entry.
+				noctalia msg wallpaper-set "$wall" >/dev/null 2>&1
+				apply_for_wallpaper "$wall"
+			else
+				LOADOUT_SILENT=1 load_loadout "$F"
+			fi
+			notify-send \
+				"Loadout" \
+				"load $(basename "$F" .conf)" \
+				-t 1500
+		fi
+		;;
+	__DELETE__*)
+		F="${RES#__DELETE__ }"
+		[ -n "$F" ] && delete_loadout "$F"
+		;;
+	esac
+done
+exit 0
+
