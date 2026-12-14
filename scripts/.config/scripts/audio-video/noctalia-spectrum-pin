@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Pin Noctalia's audio-visualizer capture stream to the JBL Quantum610 "Chat"
+output, but only while the JBL headset is the system default output.
+
+Why: Noctalia's spectrum component has no source setting -- it always captures
+the *default* sink (see PipeWireSpectrum::resolvedTargetNodeId in Noctalia's
+source). The stream is a passive/suspended capture node, so it does not show up
+as a PulseAudio "source-output" and `pactl move-source-output` cannot move it.
+The supported way is to set the `target.object` key in the PipeWire "default"
+metadata for the stream's node id, which WirePlumber's linking policy honours.
+
+Behaviour:
+  * Default output is a JBL Quantum610 sink (e.g. "JBL ... Headset") AND the
+    JBL "Chat" sink exists  -> Noctalia's visualizer is pinned to Chat.
+  * Default output is anything else (e.g. speakers) or the JBL Chat sink is
+    absent -> this script does nothing, so Noctalia just follows the default
+    output like a normal visualizer.
+
+It only ever touches nodes whose application.name is exactly "Noctalia
+Spectrum". It does not change any other stream, volume, or the default sink.
+
+Run as a systemd --user service: noctalia-spectrum-pin.service
+"""
+
+import json
+import re
+import subprocess
+import sys
+import time
+
+APP_NAME = "Noctalia Spectrum"
+
+# Base node.name of the JBL Quantum610 outputs; every output of this card
+# (pro-output-0/-1, analog-stereo, ...) starts with this.
+JBL_PREFIX = (
+    "alsa_output.usb-Harman_International_Inc_JBL_Quantum610_Wireless_"
+    "0000000000000000-00."
+)
+# The specific output the visualizer should be pinned to.
+TARGET_SINK = JBL_PREFIX + "pro-output-1"
+
+POLL_SECONDS = 2.0
+
+
+def _run(args):
+    return subprocess.run(args, capture_output=True, text=True)
+
+
+def _default_sink():
+    res = _run(["pactl", "get-default-sink"])
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+def _dump():
+    res = _run(["pw-dump"])
+    if res.returncode != 0:
+        return None
+    try:
+        return json.loads(res.stdout)
+    except (json.JSONDecodeError, TypeError):
+        return None
+
+
+def _meta_target_object(node_id):
+    """Return the current target.object metadata value for a node id, or None."""
+    res = _run(["pw-metadata", "-n", "default", str(node_id)])
+    match = re.search(r"key:'target\.object' value:'(-?\d+)'", res.stdout)
+    return match.group(1) if match else None
+
+
+def enforce():
+    # Only pin while the JBL headset is the active/default output. When the user
+    # switches everything to the speakers (or anything else), back off so the
+    # visualizer follows the default output normally.
+    default_sink = _default_sink()
+    if not default_sink or not default_sink.startswith(JBL_PREFIX):
+        return
+
+    dump = _dump()
+    if not dump:
+        return
+
+    target_serial = None
+    noctalia_nodes = []
+
+    for obj in dump:
+        info = obj.get("info")
+        if not isinstance(info, dict):
+            continue
+        props = info.get("props", {})
+        if props.get("media.class") == "Audio/Sink" and props.get("node.name") == TARGET_SINK:
+            target_serial = props.get("object.serial")
+        elif props.get("application.name") == APP_NAME:
+            noctalia_nodes.append(obj.get("id"))
+
+    # Chat output not available -> leave Noctalia on the default sink.
+    if target_serial is None:
+        return
+
+    for node_id in noctalia_nodes:
+        if node_id is None:
+            continue
+        if _meta_target_object(node_id) == str(target_serial):
+            continue
+        _run(
+            [
+                "pw-metadata",
+                "-n",
+                "default",
+                str(node_id),
+                "target.object",
+                str(target_serial),
+                "Spa:Id",
+            ]
+        )
+
+
+def main():
+    while True:
+        try:
+            enforce()
+        except Exception as exc:  # noqa: BLE001 - keep the watcher alive
+            sys.stderr.write(f"noctalia-spectrum-pin: {exc}\n")
+        time.sleep(POLL_SECONDS)
+
+
+if __name__ == "__main__":
+    main()
