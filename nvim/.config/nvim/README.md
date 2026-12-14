@@ -17,7 +17,7 @@ An extremely maximalist but very optimised setup that does everything I _persona
 - Git functionality
   - Lualine git information display
   - Lazygit integration
-- Markdown/Obsidian support
+- Markdown support (render-markdown, spell)
 
 ## Performance
 
