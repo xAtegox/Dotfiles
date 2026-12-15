@@ -119,6 +119,12 @@ refresh_kitty() {
 	# run their hooks: kitty is reloaded (picks up pywal ANSI + bar chrome),
 	# Emacs gets the bar theme with pywal ANSI. The 16 wal colours were already
 	# written above and are only the ANSI source.
+	#
+	# Push wal's fresh palette into Noctalia as the custom "Pywal" palette so
+	# the shell/bar/templates follow pywal instead of the built-in M3 scheme.
+	# Inert unless ~/.config/noctalia/pywal-palette.enabled exists (see that
+	# script's --enable/--disable).
+	"$DIR/noctalia-pywal-palette" >/dev/null 2>&1 || true
 	noctalia msg templates-apply >/dev/null 2>&1 || true
 	if [ -f "$HOME/.cache/wal/sequences" ]; then
 		for pts in /dev/pts/*; do

@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+# noctalia-pywal-palette — atego
+# ─────────────────────────────────────────────
+# Turn pywal's current palette (~/.cache/wal/colors.json) into a Noctalia
+# custom palette (Format 2).
+#
+# Noctalia's "Wallpaper Generation Scheme" dropdown is compiled into the
+# binary, so a real extra scheme can't be added without patching + rebuilding
+# Noctalia. This gives the same effect the no-rebuild way: Noctalia gets a
+# palette named "Pywal" under source = "custom", regenerated from wal on every
+# wallpaper/theme change. It shows up in
+#   Settings -> Appearance -> Theme -> Palette Source: Custom -> "Pywal".
+#
+# The pipeline calls this with no args on every wallpaper/theme change. It only
+# acts while the toggle marker exists:
+#   <noctalia-config>/pywal-palette.enabled
+# It regenerates the palette file, and only reloads Noctalia when "Pywal" is
+# already the active palette — it never switches the source on its own, so you
+# stay free to use Wallpaper/Community/... instead.
+#
+# Usage:
+#   noctalia-pywal-palette                 # colors.json -> Pywal.json (+ reload if active)
+#   noctalia-pywal-palette --no-apply      # only (re)write the palette file
+#   noctalia-pywal-palette --wallpaper F   # run wal -i F first, then convert
+#   noctalia-pywal-palette --theme NAME    # run wal --theme NAME first
+#   noctalia-pywal-palette --enable        # mark on + switch Noctalia to it
+#   noctalia-pywal-palette --disable       # mark off, revert to the wallpaper scheme
+#
+# Env:
+#   WAL_COLORS           pywal colors.json (default ~/.cache/wal/colors.json)
+#   NOCTALIA_CONFIG_HOME Noctalia config dir (else $XDG_CONFIG_HOME/noctalia)
+#   NOCTALIA_PYWAL_NAME  palette name (default "Pywal")
+# ─────────────────────────────────────────────
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+NAME = os.environ.get("NOCTALIA_PYWAL_NAME", "Pywal")
+
+
+# ── color helpers ────────────────────────────────────────────────
+def _clamp(v: float) -> int:
+    return max(0, min(255, int(round(v))))
+
+
+def parse(c: str) -> tuple:
+    c = c.strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    if len(c) == 8:
+        c = c[:6]
+    return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+
+
+def hexof(rgb: tuple) -> str:
+    return "#%02x%02x%02x" % tuple(_clamp(v) for v in rgb)
+
+
+def mix(a: str, b: str, t: float) -> str:
+    """Blend a -> b by t (0..1)."""
+    ra, ga, ba = parse(a)
+    rb, gb, bb = parse(b)
+    return hexof((ra + (rb - ra) * t, ga + (gb - ga) * t, ba + (bb - ba) * t))
+
+
+def luma(c: str) -> float:
+    r, g, b = parse(c)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def readable(bg: str, light: str = "#ffffff", dark: str = "#000000") -> str:
+    """Pick text color with the best contrast against bg."""
+    return dark if luma(bg) > 140 else light
+
+
+def darken(c: str, t: float) -> str:
+    return mix(c, "#000000", t)
+
+
+def lighten(c: str, t: float) -> str:
+    return mix(c, "#ffffff", t)
+
+
+# ── pywal -> Noctalia palette ────────────────────────────────────
+def build_variant(bg: str, fg: str, cols: list, light: bool) -> dict:
+    c = cols  # 0..15
+
+    if not light:
+        surface = bg
+        on_surface = fg
+        surface_container = mix(bg, fg, 0.09)
+        on_surface_variant = mix(fg, bg, 0.28)
+        outline_variant = mix(bg, fg, 0.24)
+        shadow = mix(bg, "#000000", 0.35)
+        hover = mix(bg, fg, 0.15)
+        on_hover = fg
+        primary = c[4]        # blue
+        secondary = c[6]      # cyan
+        tertiary = c[5]       # magenta
+        error = c[1]          # red
+        cursor = fg
+        selection_bg = c[4]
+        selection_fg = readable(c[4], light="#ffffff", dark="#000000")
+    else:
+        # Derive a light variant from the same hues.
+        surface = mix(lighten(fg, 0.9), "#ffffff", 0.5)
+        on_surface = darken(bg, 0.15)
+        surface_container = mix(surface, on_surface, 0.07)
+        on_surface_variant = mix(on_surface, surface, 0.3)
+        outline_variant = mix(surface, on_surface, 0.24)
+        shadow = mix(surface, "#000000", 0.15)
+        hover = mix(surface, on_surface, 0.12)
+        on_hover = on_surface
+        primary = darken(c[4], 0.3)
+        secondary = darken(c[6], 0.35)
+        tertiary = darken(c[5], 0.3)
+        error = darken(c[1], 0.2)
+        cursor = on_surface
+        selection_bg = primary
+        selection_fg = readable(primary, light="#ffffff", dark="#000000")
+
+    normal = {
+        "black": c[0], "red": c[1], "green": c[2], "yellow": c[3],
+        "blue": c[4], "magenta": c[5], "cyan": c[6], "white": c[7],
+    }
+    bright = {
+        "black": c[8], "red": c[9], "green": c[10], "yellow": c[11],
+        "blue": c[12], "magenta": c[13], "cyan": c[14], "white": c[15],
+    }
+
+    return {
+        "primary": primary,
+        "on_primary": readable(primary),
+        "secondary": secondary,
+        "on_secondary": readable(secondary),
+        "tertiary": tertiary,
+        "on_tertiary": readable(tertiary),
+        "error": error,
+        "on_error": readable(error),
+        "surface": surface,
+        "on_surface": on_surface,
+        "surface_container": surface_container,
+        "on_surface_variant": on_surface_variant,
+        "outline_variant": outline_variant,
+        "shadow": shadow,
+        "hover": hover,
+        "on_hover": on_hover,
+        "terminal": {
+            "background": surface,
+            "foreground": on_surface,
+            "cursor": cursor,
+            "cursor_text": surface,
+            "selection_bg": selection_bg,
+            "selection_fg": selection_fg,
+            "normal": normal,
+            "bright": bright,
+        },
+    }
+
+
+def build_palette(wal: dict) -> dict:
+    special = wal.get("special", {})
+    bg = special.get("background", "#1a1a1a")
+    fg = special.get("foreground", "#e0e0e0")
+    colors = wal.get("colors", {})
+    cols = [colors.get(f"color{i}", bg) for i in range(16)]
+    return {
+        "version": 2,
+        "base": "Pywal",
+        "dark": build_variant(bg, fg, cols, light=False),
+        "light": build_variant(bg, fg, cols, light=True),
+    }
+
+
+# ── paths ────────────────────────────────────────────────────────
+def wal_colors_path() -> Path:
+    env = os.environ.get("WAL_COLORS")
+    if env:
+        return Path(env)
+    cache = os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))
+    return Path(cache) / "wal" / "colors.json"
+
+
+def noctalia_config_dir() -> Path:
+    env = os.environ.get("NOCTALIA_CONFIG_HOME")
+    if env:
+        return Path(env)
+    xdg = os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
+    return Path(xdg) / "noctalia"
+
+
+def marker_path() -> Path:
+    return noctalia_config_dir() / "pywal-palette.enabled"
+
+
+def current_wallpaper_scheme() -> str:
+    """Read the stored wallpaper generator scheme (for --disable revert)."""
+    state = os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))
+    try:
+        for line in (Path(state) / "noctalia" / "settings.toml").read_text().splitlines():
+            line = line.strip()
+            if line.startswith("wallpaper_scheme"):
+                return line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return "m3-content"
+
+
+def run(cmd: list) -> int:
+    try:
+        return subprocess.run(cmd, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode
+    except FileNotFoundError:
+        return 127
+
+
+def active_scheme() -> str:
+    """Noctalia's current '<source> <name>', or '' when it isn't reachable."""
+    try:
+        p = subprocess.run(["noctalia", "msg", "color-scheme-get"],
+                           capture_output=True, text=True, timeout=5)
+        return p.stdout.strip()
+    except (FileNotFoundError, subprocess.SubprocessError):
+        return ""
+
+
+def main(argv: list) -> int:
+    apply = True
+    args = list(argv)
+    enable = "--enable" in args
+    disable = "--disable" in args
+    if enable:
+        args.remove("--enable")
+    if disable:
+        args.remove("--disable")
+    if "--no-apply" in args:
+        apply = False
+        args.remove("--no-apply")
+
+    marker = marker_path()
+    force = False
+    if enable:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("1\n")
+        apply = True
+        force = True
+    if disable:
+        try:
+            marker.unlink()
+        except FileNotFoundError:
+            pass
+        if shutil.which("noctalia"):
+            run(["noctalia", "msg", "color-scheme-set",
+                 "wallpaper", current_wallpaper_scheme()])
+        print("pywal palette disabled — Noctalia is back on the wallpaper scheme")
+        return 0
+    # Pipeline calls (no flags) are inert until the toggle marker exists.
+    if not marker.exists() and not enable:
+        return 0
+
+    if len(args) >= 2 and args[0] in ("--wallpaper", "-i"):
+        if run(["wal", "-i", args[1], "-t", "-n", "-q"]) not in (0,):
+            print("wal failed", file=sys.stderr)
+    elif len(args) >= 2 and args[0] == "--theme":
+        if run(["wal", "--theme", args[1], "-t", "-n", "-q"]) != 0:
+            print("wal failed", file=sys.stderr)
+
+    src = wal_colors_path()
+    if not src.is_file():
+        print(f"no pywal colors at {src}", file=sys.stderr)
+        return 1
+    try:
+        wal = json.loads(src.read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"cannot read {src}: {e}", file=sys.stderr)
+        return 1
+
+    outdir = noctalia_config_dir() / "palettes"
+    outdir.mkdir(parents=True, exist_ok=True)
+    out = outdir / f"{NAME}.json"
+    tmp = out.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(build_palette(wal), indent=2) + "\n")
+    tmp.replace(out)
+
+    if apply and shutil.which("noctalia"):
+        # Never switch the source on its own: the user picks Custom/Wallpaper/
+        # ... in the GUI. Just (re)load when this palette is already active,
+        # and always switch on --enable.
+        if force or active_scheme() == f"custom {NAME}":
+            run(["noctalia", "msg", "color-scheme-set", "custom", NAME])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
