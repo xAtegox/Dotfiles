@@ -1,44 +1,59 @@
 #!/usr/bin/env python3
 # noctalia-pywal-palette — atego
 # ─────────────────────────────────────────────
-# Turn pywal's current palette (~/.cache/wal/colors.json) into a Noctalia
-# custom palette (Format 2).
+# Turn pywal's palette into Noctalia custom palettes, one per pywal backend:
+#   wal        -> "Pywal"
+#   colorthief -> "Pywal Colorthief"
+#   colorz     -> "Pywal Colorz"
+#   haishoku   -> "Pywal Haishoku"
+# They all share base "Pywal", so Noctalia's palette picker groups them under
+# one collapsible entry (Settings -> Appearance -> Theme -> Palette Source:
+# Custom -> "Pywal").
 #
 # Noctalia's "Wallpaper Generation Scheme" dropdown is compiled into the
-# binary, so a real extra scheme can't be added without patching + rebuilding
-# Noctalia. This gives the same effect the no-rebuild way: Noctalia gets a
-# palette named "Pywal" under source = "custom", regenerated from wal on every
-# wallpaper/theme change. It shows up in
-#   Settings -> Appearance -> Theme -> Palette Source: Custom -> "Pywal".
+# binary, so real extra schemes can't be added without patching + rebuilding
+# Noctalia. This gives the same effect the no-rebuild way: custom palettes,
+# regenerated from the current wallpaper with each backend.
 #
 # The pipeline calls this with no args on every wallpaper/theme change. It only
 # acts while the toggle marker exists:
 #   <noctalia-config>/pywal-palette.enabled
-# It regenerates the palette file, and only reloads Noctalia when "Pywal" is
-# already the active palette — it never switches the source on its own, so you
+# It regenerates the palette files, and only reloads Noctalia when a "Pywal..."
+# palette is already active — it never switches the source on its own, so you
 # stay free to use Wallpaper/Community/... instead.
 #
+# Each backend is generated with `wal --backend <b>` into a throwaway cache
+# (XDG_CACHE_HOME) so the real ~/.cache/wal and the running shell are untouched.
+#
 # Usage:
-#   noctalia-pywal-palette                 # colors.json -> Pywal.json (+ reload if active)
-#   noctalia-pywal-palette --no-apply      # only (re)write the palette file
+#   noctalia-pywal-palette                 # regenerate all (+ reload if active)
+#   noctalia-pywal-palette --no-apply      # only (re)write the palette files
 #   noctalia-pywal-palette --wallpaper F   # run wal -i F first, then convert
 #   noctalia-pywal-palette --theme NAME    # run wal --theme NAME first
-#   noctalia-pywal-palette --enable        # mark on + switch Noctalia to it
+#   noctalia-pywal-palette --enable        # mark on + switch Noctalia to "Pywal"
 #   noctalia-pywal-palette --disable       # mark off, revert to the wallpaper scheme
 #
 # Env:
 #   WAL_COLORS           pywal colors.json (default ~/.cache/wal/colors.json)
 #   NOCTALIA_CONFIG_HOME Noctalia config dir (else $XDG_CONFIG_HOME/noctalia)
-#   NOCTALIA_PYWAL_NAME  palette name (default "Pywal")
 # ─────────────────────────────────────────────
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-NAME = os.environ.get("NOCTALIA_PYWAL_NAME", "Pywal")
+# (backend, palette name). First entry is the default for --enable.
+BACKENDS = [
+    ("wal", "Pywal"),
+    ("colorthief", "Pywal Colorthief"),
+    ("colorz", "Pywal Colorz"),
+    ("haishoku", "Pywal Haishoku"),
+]
+DEFAULT_NAME = BACKENDS[0][1]
+PREFIX = "Pywal"
 
 
 # ── color helpers ────────────────────────────────────────────────
@@ -169,13 +184,19 @@ def build_palette(wal: dict) -> dict:
     cols = [colors.get(f"color{i}", bg) for i in range(16)]
     return {
         "version": 2,
-        "base": "Pywal",
+        "base": PREFIX,
         "dark": build_variant(bg, fg, cols, light=False),
         "light": build_variant(bg, fg, cols, light=True),
     }
 
 
-# ── paths ────────────────────────────────────────────────────────
+def write_palette(path: Path, wal: dict) -> None:
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(build_palette(wal), indent=2) + "\n")
+    tmp.replace(path)
+
+
+# ── paths / noctalia ─────────────────────────────────────────────
 def wal_colors_path() -> Path:
     env = os.environ.get("WAL_COLORS")
     if env:
@@ -227,6 +248,70 @@ def active_scheme() -> str:
         return ""
 
 
+# ── generation ───────────────────────────────────────────────────
+def wal_for_backend(image: str, backend: str):
+    """Run pywal for one backend in a throwaway cache; return colors.json."""
+    tmp = tempfile.mkdtemp(prefix="noctalia-pywal-")
+    try:
+        env = dict(os.environ, XDG_CACHE_HOME=tmp)
+        r = subprocess.run(
+            ["wal", "-i", image, "--backend", backend, "-n", "-s", "-t", "-e", "-q"],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cj = Path(tmp) / "wal" / "colors.json"
+        if r.returncode != 0 or not cj.is_file():
+            return None
+        return json.loads(cj.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def state_path() -> Path:
+    state = os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))
+    return Path(state) / "noctalia" / "pywal-palettes.json"
+
+
+def load_state() -> dict:
+    try:
+        return json.loads(state_path().read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_state(state: dict) -> None:
+    p = state_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(state, indent=2) + "\n")
+    except OSError:
+        pass
+
+
+def generate(outdir: Path, image, main_colors: dict) -> None:
+    outdir.mkdir(parents=True, exist_ok=True)
+    state = load_state()
+    if not image:
+        # Preset wal theme (no image): only the default palette can be built.
+        write_palette(outdir / f"{DEFAULT_NAME}.json", main_colors)
+        return
+    try:
+        mtime = os.stat(image).st_mtime
+    except OSError:
+        return
+    for backend, name in BACKENDS:
+        out = outdir / f"{name}.json"
+        sig = [backend, image, mtime]
+        if out.exists() and state.get(name) == sig:
+            continue
+        wal = wal_for_backend(image, backend)
+        if wal is not None:
+            write_palette(out, wal)
+            state[name] = sig
+    save_state(state)
+
+
+# ── main ─────────────────────────────────────────────────────────
 def main(argv: list) -> int:
     apply = True
     args = list(argv)
@@ -255,42 +340,41 @@ def main(argv: list) -> int:
         if shutil.which("noctalia"):
             run(["noctalia", "msg", "color-scheme-set",
                  "wallpaper", current_wallpaper_scheme()])
-        print("pywal palette disabled — Noctalia is back on the wallpaper scheme")
+        print("pywal palettes disabled — Noctalia is back on the wallpaper scheme")
         return 0
-    # Pipeline calls (no flags) are inert until the toggle marker exists.
-    if not marker.exists() and not enable:
+    if not marker.exists():
         return 0
 
     if len(args) >= 2 and args[0] in ("--wallpaper", "-i"):
-        if run(["wal", "-i", args[1], "-t", "-n", "-q"]) not in (0,):
-            print("wal failed", file=sys.stderr)
+        run(["wal", "-i", args[1], "-t", "-n", "-q"])
     elif len(args) >= 2 and args[0] == "--theme":
-        if run(["wal", "--theme", args[1], "-t", "-n", "-q"]) != 0:
-            print("wal failed", file=sys.stderr)
+        run(["wal", "--theme", args[1], "-t", "-n", "-q"])
 
     src = wal_colors_path()
     if not src.is_file():
         print(f"no pywal colors at {src}", file=sys.stderr)
         return 1
     try:
-        wal = json.loads(src.read_text())
+        main_colors = json.loads(src.read_text())
     except (OSError, json.JSONDecodeError) as e:
         print(f"cannot read {src}: {e}", file=sys.stderr)
         return 1
 
-    outdir = noctalia_config_dir() / "palettes"
-    outdir.mkdir(parents=True, exist_ok=True)
-    out = outdir / f"{NAME}.json"
-    tmp = out.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(build_palette(wal), indent=2) + "\n")
-    tmp.replace(out)
+    wall = main_colors.get("wallpaper")
+    image = wall if wall and wall != "None" and os.path.isfile(wall) else None
+
+    generate(noctalia_config_dir() / "palettes", image, main_colors)
 
     if apply and shutil.which("noctalia"):
-        # Never switch the source on its own: the user picks Custom/Wallpaper/
-        # ... in the GUI. Just (re)load when this palette is already active,
+        # Never switch the source on its own — the user picks Custom/Wallpaper/
+        # ... in the GUI. Just (re)load when a Pywal palette is already active,
         # and always switch on --enable.
-        if force or active_scheme() == f"custom {NAME}":
-            run(["noctalia", "msg", "color-scheme-set", "custom", NAME])
+        act = active_scheme()
+        if force:
+            run(["noctalia", "msg", "color-scheme-set", "custom", DEFAULT_NAME])
+        elif act.startswith(f"custom {PREFIX}"):
+            run(["noctalia", "msg", "color-scheme-set", "custom",
+                 act[len("custom "):].strip()])
     return 0
 
 
