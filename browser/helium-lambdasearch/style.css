@@ -116,8 +116,8 @@ main {
   height: auto;
   width: auto;
 
-  max-height: 148px;
-  max-width: min(240px, 60vw);
+  max-height: 200px;
+  max-width: min(320px, 62vw);
 
   filter: drop-shadow(0 8px 28px var(--glow));
 }
