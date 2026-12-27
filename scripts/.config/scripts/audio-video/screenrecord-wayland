@@ -3,12 +3,13 @@
 # Screen recorder — Wayland (wl-screenrec) version
 # Port of the X11 `screenrecord` script. Uses `wl-screenrec`
 # (wlr-screencopy; Umbriel supports it). Audio comes from the
-# default sink monitor (or default source) via PipeWire/Pulse.
+# default sink monitor AND default source (mic) via PipeWire/Pulse.
 # Install it with:  sudo pacman -S wl-screenrec
 # ─────────────────────────────────────────────────────────────
 
 REC_FLAG="$HOME/.cache/recording_flag"
 REC_COOLDOWN_FLAG="$HOME/.cache/recording_cooldown"
+AUDIO_STATE="$HOME/.cache/recording_audio_state"
 
 COOLDOWN_SECS=5
 BASE_REC_DIR="$HOME/Videos/screenrecord"
@@ -72,6 +73,53 @@ cooldown_remaining() {
 }
 
 # ─────────────────────────────────────────────────────────────
+# Audio: mix desktop sound + mic into a temporary virtual sink,
+# because wl-screenrec records only one audio device.
+# ─────────────────────────────────────────────────────────────
+
+cleanup_audio() {
+    [[ -f "$AUDIO_STATE" ]] || return 0
+
+    local kind id
+    # Newest first: loopbacks, then the sink
+    while read -r kind id; do
+        case "$kind" in
+        pid) [[ "$(ps -p "$id" -o comm= 2>/dev/null)" == pw-loopback ]] && kill "$id" ;;
+        module) pactl unload-module "$id" 2>/dev/null ;;
+        esac
+    done < <(tac "$AUDIO_STATE")
+
+    rm -f "$AUDIO_STATE"
+}
+
+# pw-loopback with no capture target follows the current default,
+# even if you switch devices while recording.
+add_loopback() {
+    pw-loopback --playback=screenrec_mix "$@" >/dev/null 2>&1 &
+    echo "pid $!" >>"$AUDIO_STATE"
+}
+
+setup_audio() {
+    local id
+    AUDIO_DEV=""
+    cleanup_audio # leftovers from a crashed session
+
+    if command -v pw-loopback >/dev/null 2>&1 &&
+        id=$(pactl load-module module-null-sink sink_name=screenrec_mix); then
+        echo "module $id" >"$AUDIO_STATE"
+
+        # Desktop sound: monitor of the default sink
+        add_loopback --capture-props='{ stream.capture.sink = true }'
+        # Mic: default source, captured as mono so it's centered
+        add_loopback --capture-props='{ audio.position = [ MONO ] }'
+
+        AUDIO_DEV="screenrec_mix.monitor"
+    else
+        notify-send "Recording without audio" "Could not create the audio mix"
+    fi
+}
+
+# ─────────────────────────────────────────────────────────────
 # Start
 # ─────────────────────────────────────────────────────────────
 
@@ -113,28 +161,14 @@ start_recording() {
     local output
     output="$session_path/${timestamp}.mp4"
 
-    # Audio: prefer the default sink's monitor (desktop sound), then the
-    # default capture device (mic), then none.
-    local default_sink
-    local sys_audio
-    local default_source
-
-    default_sink="$(pactl get-default-sink 2>/dev/null || true)"
-    sys_audio="$(
-        pactl list short sources 2>/dev/null |
-            awk -v sink="${default_sink}.monitor" '$2 == sink {print $2; exit}'
-    )"
-    default_source="$(pactl get-default-source 2>/dev/null || true)"
-
     local -a rec_args=(
         -f "$output"
         -m "$REC_FPS"
     )
 
-    if [[ -n "$sys_audio" ]]; then
-        rec_args+=(--audio --audio-device "$sys_audio")
-    elif [[ -n "$default_source" ]]; then
-        rec_args+=(--audio)
+    setup_audio
+    if [[ -n "$AUDIO_DEV" ]]; then
+        rec_args+=(--audio --audio-device "$AUDIO_DEV")
     fi
 
     local out_conn
@@ -160,6 +194,8 @@ start_recording() {
             "Recording FAILED" \
             "wl-screenrec exited immediately."
 
+        cleanup_audio
+
         rm -f \
             "$REC_FLAG" \
             "${REC_FLAG}.pid" \
@@ -182,6 +218,7 @@ compress_background() {
     [[ -e "$dst" ]] && exit 0
 
     if nice -n 10 ffmpeg -hide_banner -loglevel error -i "$src" \
+        -r "$REC_FPS" \
         -c:v libx264 \
         -preset "$COMPRESS_PRESET" \
         -crf "$COMPRESS_CRF" \
@@ -204,7 +241,7 @@ compress_background() {
 start_compression() {
     local src="$1"
 
-    export COMPRESS_CRF COMPRESS_PRESET COMPRESS_AUDIO_BITRATE COMPRESS_SUFFIX
+    export REC_FPS COMPRESS_CRF COMPRESS_PRESET COMPRESS_AUDIO_BITRATE COMPRESS_SUFFIX
     export -f compress_background
 
     setsid bash -c 'compress_background "$1"' _ "$src" >/dev/null 2>&1 &
@@ -233,6 +270,8 @@ stop_recording() {
             sleep 0.5
         done
     fi
+
+    cleanup_audio
 
     rm -f \
         "$REC_FLAG" \

@@ -1,0 +1,317 @@
+#!/usr/bin/env bash
+# ─────────────────────────────────────────────────────────────
+# Screen recorder — Wayland (wl-screenrec) version
+# Port of the X11 `screenrecord` script. Uses `wl-screenrec`
+# (wlr-screencopy; Umbriel supports it). Audio comes from the
+# default sink monitor (or default source) via PipeWire/Pulse.
+# Install it with:  sudo pacman -S wl-screenrec
+# ─────────────────────────────────────────────────────────────
+
+REC_FLAG="$HOME/.cache/recording_flag"
+REC_COOLDOWN_FLAG="$HOME/.cache/recording_cooldown"
+
+COOLDOWN_SECS=5
+BASE_REC_DIR="$HOME/Videos/screenrecord"
+
+REC_FPS=60
+
+COMPRESS_CRF=26
+COMPRESS_PRESET="medium"
+COMPRESS_AUDIO_BITRATE="160k"
+COMPRESS_SUFFIX=".compressed"
+
+mkdir -p "$BASE_REC_DIR"
+mkdir -p "$(dirname "$REC_FLAG")"
+
+# ─────────────────────────────────────────────────────────────
+# Recorder check
+# ─────────────────────────────────────────────────────────────
+find_recorder() {
+    command -v wl-screenrec 2>/dev/null
+}
+
+# A focused output name from `umbriel outputs` (wl-screenrec needs
+# an explicit -o only with multiple outputs).
+focused_output() {
+    umbriel outputs 2>/dev/null |
+        awk '
+          /^[A-Za-z0-9_.-]+.*"[^"]*"/ { conn = $1; focused = 0 }
+          /Focused: yes/ { print conn }
+        ' |
+        head -1
+}
+
+# ─────────────────────────────────────────────────────────────
+# Helpers
+# ─────────────────────────────────────────────
+
+is_recording() {
+    [[ -f "$REC_FLAG" ]]
+}
+
+cooldown_remaining() {
+    if [[ -f "$REC_COOLDOWN_FLAG" ]]; then
+        local last_stop
+        local now
+        local elapsed
+
+        last_stop=$(cat "$REC_COOLDOWN_FLAG" 2>/dev/null)
+        now=$(date +%s)
+
+        if [[ "$last_stop" =~ ^[0-9]+$ ]]; then
+            elapsed=$((now - last_stop))
+
+            if ((elapsed < COOLDOWN_SECS)); then
+                echo $((COOLDOWN_SECS - elapsed))
+                return 0
+            fi
+        fi
+    fi
+
+    return 1
+}
+
+# ─────────────────────────────────────────────────────────────
+# Start
+# ─────────────────────────────────────────────────────────────
+
+start_recording() {
+    local recorder
+    recorder="$(find_recorder)"
+
+    if [ -z "$recorder" ]; then
+        notify-send \
+            "Recording unavailable" \
+            "wl-screenrec is not installed — run: sudo pacman -S wl-screenrec"
+        exit 1
+    fi
+
+    if is_recording; then
+        exit 1
+    fi
+
+    local remaining
+
+    if remaining=$(cooldown_remaining); then
+        notify-send \
+            "Recording on cooldown" \
+            "Wait ${remaining}s before starting again"
+        exit 1
+    fi
+
+    local day_folder
+    day_folder="$(date +%d-%m-%Y)"
+
+    local session_path
+    session_path="$BASE_REC_DIR/$day_folder"
+
+    mkdir -p "$session_path"
+
+    local timestamp
+    timestamp="$(date +%H-%M-%S)"
+
+    local output
+    output="$session_path/${timestamp}.mp4"
+
+    # Audio: prefer the default sink's monitor (desktop sound), then the
+    # default capture device (mic), then none.
+    local default_sink
+    local sys_audio
+    local default_source
+
+    default_sink="$(pactl get-default-sink 2>/dev/null || true)"
+    sys_audio="$(
+        pactl list short sources 2>/dev/null |
+            awk -v sink="${default_sink}.monitor" '$2 == sink {print $2; exit}'
+    )"
+    default_source="$(pactl get-default-source 2>/dev/null || true)"
+
+    local -a rec_args=(
+        -f "$output"
+        -m "$REC_FPS"
+    )
+
+    if [[ -n "$sys_audio" ]]; then
+        rec_args+=(--audio --audio-device "$sys_audio")
+    elif [[ -n "$default_source" ]]; then
+        rec_args+=(--audio)
+    fi
+
+    local out_conn
+    out_conn="$(focused_output)"
+    if [ -n "$out_conn" ]; then
+        rec_args+=(-o "$out_conn")
+    fi
+
+    echo "$output" >"${REC_FLAG}.output"
+    touch "$REC_FLAG"
+
+    notify-send "Recording STARTED" "$timestamp — wl-screenrec ${REC_FPS}fps"
+
+    "$recorder" "${rec_args[@]}" >/dev/null 2>&1 &
+
+    local pid=$!
+    echo "$pid" >"${REC_FLAG}.pid"
+
+    sleep 0.5
+
+    if ! kill -0 "$pid" 2>/dev/null; then
+        notify-send \
+            "Recording FAILED" \
+            "wl-screenrec exited immediately."
+
+        rm -f \
+            "$REC_FLAG" \
+            "${REC_FLAG}.pid" \
+            "${REC_FLAG}.output"
+
+        return 1
+    fi
+
+    pkill -RTMIN+12 dwmblocks 2>/dev/null
+}
+
+# ─────────────────────────────────────────────────────────────
+# Post-stop compression (background)
+# ─────────────────────────────────────────────────────────────
+
+compress_background() {
+    local src="$1"
+    local dst="${src%.mp4}${COMPRESS_SUFFIX}.mp4"
+
+    [[ -e "$dst" ]] && exit 0
+
+    if nice -n 10 ffmpeg -hide_banner -loglevel error -i "$src" \
+        -c:v libx264 \
+        -preset "$COMPRESS_PRESET" \
+        -crf "$COMPRESS_CRF" \
+        -c:a aac -b:a "$COMPRESS_AUDIO_BITRATE" \
+        -movflags +faststart \
+        -y "$dst" >/dev/null 2>&1; then
+
+        notify-send \
+            "Recording compressed" \
+            "$(basename "$dst") — $(du -h "$dst" | awk '{print $1}')"
+
+    else
+        rm -f "$dst"
+        notify-send \
+            "Compression FAILED" \
+            "$(basename "$src")"
+    fi
+}
+
+start_compression() {
+    local src="$1"
+
+    export COMPRESS_CRF COMPRESS_PRESET COMPRESS_AUDIO_BITRATE COMPRESS_SUFFIX
+    export -f compress_background
+
+    setsid bash -c 'compress_background "$1"' _ "$src" >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+}
+
+# ─────────────────────────────────────────────────────────────
+# Stop
+# ─────────────────────────────────────────────────────────────
+
+stop_recording() {
+    if ! is_recording; then
+        exit 1
+    fi
+
+    local pid
+    local output
+
+    pid="$(cat "${REC_FLAG}.pid" 2>/dev/null)"
+    output="$(cat "${REC_FLAG}.output" 2>/dev/null)"
+
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+        kill -INT "$pid"
+
+        while kill -0 "$pid" 2>/dev/null; do
+            sleep 0.5
+        done
+    fi
+
+    rm -f \
+        "$REC_FLAG" \
+        "${REC_FLAG}.pid" \
+        "${REC_FLAG}.output"
+
+    if [[ -f "$output" ]]; then
+        notify-send \
+            "Recording Saved" \
+            "$(basename "$output") — compressing in background"
+
+        # Clipboard copy (Wayland): wl-copy if installed, otherwise skip.
+        if command -v wl-copy >/dev/null 2>&1; then
+            printf 'file://%s' "$output" |
+                wl-copy -t text/uri-list
+        elif command -v xclip >/dev/null 2>&1; then
+            printf 'file://%s' "$output" |
+                xclip -selection clipboard -t text/uri-list
+        else
+            notify-send \
+                "Tip" \
+                "Install wl-clipboard to copy paths to the clipboard"
+        fi
+
+        start_compression "$output"
+
+    else
+        notify-send \
+            "Recording Failed" \
+            "No output file was created."
+    fi
+
+    date +%s >"$REC_COOLDOWN_FLAG"
+
+    pkill -RTMIN+12 dwmblocks 2>/dev/null
+}
+
+# ─────────────────────────────────────────────────────────────
+# Status
+# ─────────────────────────────────────────────────────────────
+
+status() {
+    if is_recording; then
+        echo "●"
+    else
+        return 1
+    fi
+}
+
+# ─────────────────────────────────────────────────────────────
+# Command
+# ─────────────────────────────────────────────────────────────
+
+case "$1" in
+
+start)
+    start_recording
+    ;;
+
+stop)
+    stop_recording
+    ;;
+
+toggle)
+    if is_recording; then
+        stop_recording
+    else
+        start_recording
+    fi
+    ;;
+
+status)
+    status
+    ;;
+
+*)
+    echo "Usage: $0 {start|stop|toggle|status}"
+    exit 1
+    ;;
+
+esac
+
