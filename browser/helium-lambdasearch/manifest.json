@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "λSearch",
-  "version": "2.1",
+  "name": "Search",
+  "version": "2.2",
   "description": "Minimal keyboard-first search page",
 
   "permissions": [],
@@ -23,6 +23,7 @@
         "google.css"
       ],
       "js": [
+        "logo.js",
         "google.js"
       ],
       "run_at": "document_start"
@@ -31,7 +32,7 @@
 
   "web_accessible_resources": [
     {
-      "resources": ["images.png", "wal-colors.css"],
+      "resources": ["banner.xpm", "wal-colors.css"],
       "matches": ["https://www.google.com/*"]
     }
   ]

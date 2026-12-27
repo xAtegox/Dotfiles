@@ -20,6 +20,10 @@ WALL_DIR="$HOME/Pictures/wallpaper"
 LOADOUTS_DIR="$HOME/.config/scripts/loadouts"
 BANNERS_DIR="$HOME/.config/doom/banners"
 BANNERS_SUB="$BANNERS_DIR/loadouts"
+# Stable pointer to whichever banner is currently active. The top-level
+# banner filename changes on every switch, so consumers that cannot list
+# the directory (e.g. the browser new-tab logo) read this instead.
+BANNERS_CURRENT="$HOME/.cache/wal/banner.xpm"
 FF_DIR="$HOME/.config/fastfetch"
 FF_LIB="$FF_DIR/layouts"
 FF_ACTIVE="$FF_DIR/config.jsonc"
@@ -60,6 +64,10 @@ set_banner() {
 		[ "$(basename "$f")" = "$name" ] && continue
 		mv "$f" "$BANNERS_SUB/$(basename "$f")"
 	done
+	mkdir -p "$(dirname "$BANNERS_CURRENT")"
+	if [ -f "$BANNERS_DIR/$name" ]; then
+		ln -sfn "$BANNERS_DIR/$name" "$BANNERS_CURRENT"
+	fi
 }
 # Fastfetch config helpers — "layouts" folder approach. Fastfetch always
 # reads ~/.config/fastfetch/config.jsonc;
