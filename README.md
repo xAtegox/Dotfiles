@@ -1,9 +1,139 @@
-Required apps for my specific workflow (found with pacman -Qe)
+# Dotfiles
 
-sudo pacman -S --needed 7zip accountsservice alacritty alsa-firmware alsa-plugins alsa-utils amd-ucode ani-cli asusctl awesome-terminal-fonts bandwhich base base-devel bash-completion bind blanket bluetui bluez bluez-hid2hci bluez-libs bluez-obex bluez-utils brightnessctl broot btop btrfs-assistant btrfs-progs cachyos-dwm-config cachyos-fish-config cachyos-gaming-meta cachyos-hooks cachyos-keyring cachyos-micro-settings cachyos-mirrorlist cachyos-plymouth-bootanimation cachyos-plymouth-theme cachyos-rate-mirrors cachyos-settings cachyos-snapper-support cachyos-v3-mirrorlist cachyos-v4-mirrorlist cachyos-wallpapers cachyos-zsh-config cantarell-fonts chwd clipmenu cmatrix cpupower cryptsetup cups cups-filters cups-pdf device-mapper diffutils discord dmidecode dmraid dnsmasq dosfstools duf dunst e2fsprogs efibootmgr efitools egl-wayland ethtool exfatprogs f2fs-tools fastfetch feh ffmpegthumbnailer foomatic-db foomatic-db-engine foomatic-db-gutenprint-ppds foomatic-db-nonfree foomatic-db-nonfree-ppds foomatic-db-ppds fsarchiver ghostscript git github-cli glances gsfonts gst-libav gst-plugin-pipewire gst-plugin-va gst-plugins-bad gst-plugins-ugly gutenprint gwe hdparm hplip htop hwdetect hwinfo inetutils iwd jdk17-openjdk jfsutils kitty lazygit less lib32-nvidia-utils lib32-opencl-nvidia lib32-vulkan-icd-loader lib32-vulkan-radeon libdvdcss libgsf libopenraw libva-nvidia-driver limine limine-mkinitcpio-hook limine-snapper-sync linux-cachyos linux-cachyos-headers linux-cachyos-lts linux-cachyos-lts-headers linux-cachyos-lts-nvidia-open linux-cachyos-nvidia-open linux-firmware logrotate lsb-release lsscsi lvm2 maim man-db man-pages mdadm meld mesa-utils micro mkinitcpio modemmanager mpc mpd mpd-mpris mpv mtools nano nano-syntax-highlighting nautilus neofetch neovim netctl networkmanager networkmanager-dmenu networkmanager-openvpn nfs-utils nilfs-utils noto-fonts noto-fonts-cjk noto-fonts-emoji nss-mdns numlockx nvidia-prime nvidia-settings nvidia-utils nvtop opencl-nvidia openssh os-prober pacman-contrib pavucontrol perl perl-image-exiftool picom pipewire-alsa pipewire-pulse pkgfile playerctl plocate plymouth poppler-glib power-profiles-daemon prismlauncher pulsemixer pv python python-colorthief python-defusedxml python-haishoku python-opencv python-packaging python-pip python-pipx python-pyqt5 python-pywal python-reportlab realtime-privileges rebuild-detector reflector ripgrep rmpc rsync s-nail sg3_utils shelly smartmontools snapper sof-firmware steam stow sudo switcheroo-control sysfsutils system-config-printer texinfo tk tlp tmux tree ttf-bitstream-vera ttf-dejavu ttf-liberation ttf-meslo-nerd ttf-opensans tty-clock ueberzugpp ufw ufw-extras unrar unzip upower usb_modeswitch usbutils vesktop vim vlc-plugins-all vulkan-icd-loader vulkan-radeon wget which wireplumber wmctrl wpa_supplicant xclip xdg-user-dirs xf86-video-amdgpu xfce4-settings xfsprogs xl2tpd xorg-server xorg-server-xephyr xorg-xclipboard xorg-xdpyinfo xorg-xev xorg-xhost xorg-xinit xorg-xinput xsel yay yazi zed zoxide
+Personal config files. Wayland setup built around the Umbriel compositor and the
+Noctalia shell/bar, themed with pywal (`wal`).
 
-yay -S --needed ani-skip-git cachyos-hello cachyos-kernel-manager cachyos-packageinstaller discordo-git excalidraw-desktop-bin helium-browser-bin luffy-bin mpd-discord-rpc mpdris2-git onlyoffice-bin xwinwrap-0.9-bin ytm zennotes-bin
+Each top-level directory is a GNU Stow package: it mirrors a slice of `$HOME`
+and gets symlinked into place. Nothing is copied, so editing a file here edits
+the live config.
 
-works specificaly for cachy os, systemctl:
+Some paths are hard-coded for this machine (framing, monitor names, device
+paths). Read a script before reusing it.
 
-systemctl --user enable mpd-discord-rpc.service mpd.service pipewire-pulse.service pipewire.service wireplumber.service xdg-user-dirs.service p11-kit-server.socket pipewire-pulse.socket pipewire.socket
+## Contents
+
+| Package           | Links into                  | What it is |
+| ----------------- | --------------------------- | ---------- |
+| `btop`            | `~/.config/btop`            | System monitor |
+| `config-wal`      | `~/.config/wal`             | pywal backends, colorschemes, templates, hooks |
+| `dunst`           | `~/.config/dunst`           | Notification daemon |
+| `fastfetch`       | `~/.config/fastfetch`       | Fastfetch layouts and logo images |
+| `kitty`           | `~/.config/kitty`           | Terminal |
+| `lazygit`         | `~/.config/lazygit`         | Git TUI |
+| `mpd`             | `~/.config/mpd`             | Music Player Daemon |
+| `mpd-discord-rpc` | `~/.config/mpd-discord-rpc` | Discord rich presence for MPD |
+| `mprisence`       | `~/.config/mprisence`       | Discord rich presence for MPRIS players |
+| `nvim`            | `~/.config/nvim`            | Neovim (LazyVim-based) |
+| `picom`           | `~/.config/picom`           | X11 compositor (old X11 side) |
+| `rmpc`            | `~/.config/rmpc`            | Rust MPD client |
+| `scripts`         | `~/.config/scripts`         | Scripts bound to WM/bar keybinds |
+| `yazi`            | `~/.config/yazi`            | Terminal file manager |
+
+Configs for Doom Emacs, Umbriel, Noctalia, Luciole and Zed are not in this repo
+and live in their own locations under `$HOME`.
+
+## Theming
+
+The theme comes from the current wallpaper:
+
+1. `loadouts-wayland` (in `scripts`) applies a wallpaper and a matching
+   loadout (banner, fastfetch layout, keyboard backlight colour).
+2. `wal -i <image>` generates a palette into `~/.cache/wal/`.
+3. Hooks and templates in `config-wal/.config/wal/` push the palette to dunst,
+   kitty, nvim, Emacs and Xresources.
+4. `noctalia-pywal-palette` converts the palette into Noctalia custom palettes.
+
+`~/.config/dunst/dunstrc` is generated from
+`config-wal/.config/wal/templates/dunstrc`. Edit the template, not the live
+file. See `dunst/.config/dunst/README.md`.
+
+## Stow
+
+Install stow, clone the repo, then link the packages.
+
+```sh
+# Arch
+sudo pacman -S stow
+
+# Fedora
+sudo dnf install stow
+
+# Debian/Ubuntu
+sudo apt install stow
+```
+
+```sh
+git clone <repo-url> ~/Linux_Config/dotfiles
+cd ~/Linux_Config/dotfiles
+```
+
+Dry run first. `-n` prints what would happen and changes nothing:
+
+```sh
+stow -nv -t "$HOME" btop config-wal dunst fastfetch kitty lazygit mpd mpd-discord-rpc mprisence nvim picom rmpc scripts yazi
+```
+
+Stow everything:
+
+```sh
+stow -v -t "$HOME" btop config-wal dunst fastfetch kitty lazygit mpd mpd-discord-rpc mprisence nvim picom rmpc scripts yazi
+```
+
+Stow one package:
+
+```sh
+stow -v -t "$HOME" nvim
+```
+
+Re-link after adding or removing files in a package:
+
+```sh
+stow -Rv -t "$HOME" nvim
+```
+
+Remove the symlinks for a package:
+
+```sh
+stow -Dv -t "$HOME" nvim
+```
+
+Take an existing real file into the repo (moves it in, then links back):
+
+```sh
+stow --adopt -v -t "$HOME" kitty
+```
+
+Flags: `-n` dry run, `-v` verbose, `-t` target dir, `-R` restow, `-D` delete.
+If a package will not stow, a real file usually already exists at the target.
+Remove it, or use `--adopt`.
+
+## Dependencies
+
+Stow only the packages you want, and install the tools whose configs you use.
+
+Core:
+- `stow`, `git`
+- `python3`
+- `libnotify` (notify-send)
+- `pywal` (`wal`) and its backends: `imagemagick`, `python-colorthief`,
+  `python-haishoku`, `colorz`
+
+Desktop:
+- `umbriel`, `noctalia`
+- `kitty`, `yazi`, `fastfetch`, `btop`, `lazygit`
+- `wl-screenrec`, `ffmpeg`, `mpv` (recording scripts)
+- `pipewire`, `wireplumber`, `pactl` (audio scripts)
+
+Editor and media:
+- `neovim` (LazyVim config; `git` is needed for the plugin bootstrap)
+- `mpd`, `rmpc` (or `mpc`), `mpd-discord-rpc`, `mprisence`
+
+X11 leftovers, only for the old dwm side:
+- `picom`, `dunst`, `xdotool`, `xprop`, `feh`, `xrdb`
+
+Laptop:
+- `asusctl` (keyboard backlight colour sync)
+
+## Notes
+
+- `.gitignore` excludes Python bytecode (`__pycache__/`, `*.pyc`).
