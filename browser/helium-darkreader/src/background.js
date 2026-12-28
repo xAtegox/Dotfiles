@@ -1,5 +1,5 @@
 /* =========================================================
-   λDark — service worker
+   Dark — service worker
    =========================================================
    Three small jobs, none of them on the page's critical path:
 
@@ -69,7 +69,7 @@ function installMenu() {
     chrome.contextMenus.removeAll(() => {
         chrome.contextMenus.create({
             id: MENU_ID,
-            title: 'Toggle λDark on this site',
+            title: 'Toggle Dark on this site',
             contexts: ['page'],
         });
     });

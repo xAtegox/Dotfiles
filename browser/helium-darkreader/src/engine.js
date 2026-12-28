@@ -1,5 +1,5 @@
 /* =========================================================
-   λDark — engine selection
+   Dark — engine selection
    =========================================================
    Keeps exactly one engine alive at a time and swaps it when the mode
    changes. Everything is idempotent: applying the same theme and settings

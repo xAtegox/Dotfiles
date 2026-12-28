@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "λVim",
+  "name": "Vim",
   "version": "1.0.1",
   "description": "Vim-style keyboard scrolling: j/k to move, h/l sideways, d/u half a page, gg/G to the ends. Arrow keys keep working as they always did.",
 
@@ -13,7 +13,7 @@
 
   "action": {
     "default_popup": "popup.html",
-    "default_title": "λVim",
+    "default_title": "Vim",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

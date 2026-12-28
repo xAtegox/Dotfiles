@@ -1,5 +1,5 @@
 /* =========================================================
-   λDark — filter engine
+   Dark — filter engine
    =========================================================
    One invert + hue-rotate on <html>, then the same filter again on every
    media element so photographs and videos come back the right way up.

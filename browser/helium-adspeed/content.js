@@ -1,5 +1,5 @@
 /* ---------------------------------------------------------------------------
- * λAdSpeed — content script
+ * AdSpeed — content script
  *
  * Watches every <video>/<audio> element on the page. When one of them is
  * playing an advertisement it is (a) pushed to a high playback rate so it
@@ -300,7 +300,7 @@
    * the next tick instead of being lost. */
   function setClock(mult) {
     try {
-      window.dispatchEvent(new CustomEvent("λadspeed:clock", { detail: mult }));
+      window.dispatchEvent(new CustomEvent("adspeed:clock", { detail: mult }));
     } catch (_) {
       /* no page world to talk to */
     }
@@ -425,7 +425,7 @@
       src: String(el.currentSrc || el.src || "").slice(0, 90),
     }));
     console.debug(
-      `[λAdSpeed] ${HOST} — ${ads.size} ad media, baseline ${baseline.rate}×/${baseline.muted ? "muted" : "unmuted"}`,
+      `[AdSpeed] ${HOST} — ${ads.size} ad media, baseline ${baseline.rate}×/${baseline.muted ? "muted" : "unmuted"}`,
       inventory,
     );
   }

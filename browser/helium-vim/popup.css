@@ -1,4 +1,4 @@
-/* λVim popup. The Noctalia palette is fetched from noctalia-theme.conf and
+/* Vim popup. The Noctalia palette is fetched from noctalia-theme.conf and
    injected as CSS variables, so the popup is themed like the rest of the
    desktop. The fallbacks below are what shows if that file is missing. */
 
@@ -37,13 +37,6 @@ header {
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
-}
-
-.mark {
-  font-size: 18px;
-  font-weight: bold;
-  color: var(--accent);
-  line-height: 1;
 }
 
 h1 {

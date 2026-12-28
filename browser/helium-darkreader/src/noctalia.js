@@ -1,5 +1,5 @@
 /* =========================================================
-   λDark — Noctalia theme source
+   Dark — Noctalia theme source
    =========================================================
    A browser extension cannot run shell commands, so Noctalia's current theme
    is published as a small key/value file instead:

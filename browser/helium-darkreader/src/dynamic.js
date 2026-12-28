@@ -1,5 +1,5 @@
 /* =========================================================
-   λDark — dynamic engine (the default)
+   Dark — dynamic engine (the default)
    =========================================================
    Walks the DOM and, for each element, asks what colours it *actually*
    resolved to, then tags it with the dark equivalent:

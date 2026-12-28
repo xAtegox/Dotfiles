@@ -1,5 +1,5 @@
 /* ---------------------------------------------------------------------------
- * λDeny — cookie banners
+ * Deny — cookie banners
  *
  * Answers cookie/consent banners so they never have to be clicked. Three
  * modes:
@@ -42,7 +42,7 @@
   }
 
   function log(...args) {
-    if (cfg.debug) console.log('%cλDeny', 'color:#E0A458', ...args);
+    if (cfg.debug) console.log('%cDeny', 'color:#E0A458', ...args);
   }
 
   /* ── wording ───────────────────────────────────────────────────────── */

@@ -1,4 +1,4 @@
-# λVim
+# Vim
 
 Vim-style keyboard scrolling for Helium (and any Chromium browser).
 
@@ -36,7 +36,7 @@ behave as the browser made them.
 
 ## Usage
 
-Click the λVim toolbar icon:
+Click the Vim toolbar icon:
 
 | Setting | Default | What it does |
 | ------- | ------- | ------------ |
@@ -45,7 +45,7 @@ Click the λVim toolbar icon:
 | Half-page keys (`d`/`u`) | on | Turn `d`/`u` off on pages that use them for something else |
 | Step | 70 px | How far one `j`/`k`/`h`/`l` travels (20–240) |
 | Glide | 240 ms | How long the animation takes to settle (80–600). Lower is snappier, higher is a longer float |
-| Disable on *site* | off | Turn λVim off for one hostname only, for good |
+| Disable on *site* | off | Turn Vim off for one hostname only, for good |
 | Suspend in this tab | — | Turn it off until this tab is reloaded |
 
 **Suspend in this tab** is the quick escape. **Disable on *this site*** is the
@@ -54,7 +54,7 @@ permanent one.
 ## Sites that want the keys themselves
 
 `j`, `k` and `l` are YouTube's own seek and play/pause keys, and a few other
-players bind them too. λVim takes the key at the capture phase, so on those
+players bind them too. Vim takes the key at the capture phase, so on those
 sites it wins and the player's shortcut stops working.
 
 That is what the two switches above are for: open the popup on YouTube and hit
@@ -118,4 +118,4 @@ window jumps to the top.
 | `content.js` | Key handling, the scroll animator, per-site decisions, the popup's channel |
 | `popup.html/.css/.js` | Settings UI, themed from the Noctalia palette |
 | `noctalia-theme.conf` | Symlink → `~/.local/state/noctalia/browser-theme.conf`, read by the popup |
-| `icons/` | λ icon (16/48/128) |
+| `icons/` | down-chevron icon (16/48/128) |

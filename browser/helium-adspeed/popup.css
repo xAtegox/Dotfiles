@@ -30,13 +30,6 @@ header {
   margin-bottom: 12px;
 }
 
-.mark {
-  font-size: 18px;
-  font-weight: bold;
-  color: var(--accent);
-  line-height: 1;
-}
-
 h1 {
   flex: 1;
   margin: 0;

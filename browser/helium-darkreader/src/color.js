@@ -1,5 +1,5 @@
 /* =========================================================
-   λDark — colour maths
+   Dark — colour maths
    =========================================================
    Everything the engines need to turn a light page dark: parsing computed
    colours, converting between RGB and HSL, and the three mappings that

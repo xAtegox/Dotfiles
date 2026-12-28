@@ -1,5 +1,5 @@
 /* ---------------------------------------------------------------------------
- * λAdSpeed — wall-clock accelerator (MAIN world)
+ * AdSpeed — wall-clock accelerator (MAIN world)
  *
  * Plenty of ad breaks are paced by the *wall clock*, not by the ad video: a
  * "Skip in 10 s" wait, a "your film resumes in 20 s" countdown, an
@@ -10,7 +10,7 @@
  * This script runs in the page's own JavaScript world (see `world: "MAIN"` in
  * the manifest) so it can replace `Date.now()` with one that advances at the
  * ad speed while an ad is on screen. The content script asks for a speed by
- * dispatching a `λadspeed:clock` event; a rate of 1 means real time.
+ * dispatching a `adspeed:clock` event; a rate of 1 means real time.
  *
  * The clock is only ever re-anchored forwards, so it never runs backwards —
  * code that measures `Date.now() - start` just sees time move faster.
@@ -42,7 +42,7 @@
 
   Date.now = virtualNow;
 
-  window.addEventListener("λadspeed:clock", (event) => {
+  window.addEventListener("adspeed:clock", (event) => {
     setMult(Number(event && event.detail));
   });
 })();

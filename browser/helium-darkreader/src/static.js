@@ -1,5 +1,5 @@
 /* =========================================================
-   λDark — static engine
+   Dark — static engine
    =========================================================
    Rewrites the page's own stylesheets instead of the DOM: every rule that
    mentions a colour is re-emitted with the dark equivalent, in a stylesheet

@@ -1,5 +1,5 @@
 /* =========================================================
-   λDark — main-world shim
+   Dark — main-world shim
    =========================================================
    The only part that has to run in the page's own world: answering
    prefers-color-scheme.

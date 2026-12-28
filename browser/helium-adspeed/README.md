@@ -1,4 +1,4 @@
-# λAdSpeed
+# AdSpeed
 
 A Helium / Chromium extension that makes video and audio ads **race past** and
 **stay silent**, then puts your own playback settings back when the ad is over.
@@ -25,7 +25,7 @@ A Helium / Chromium extension that makes video and audio ads **race past** and
 
 ## Usage
 
-Click the λAdSpeed toolbar icon:
+Click the AdSpeed toolbar icon:
 
 | Setting | Default | What it does |
 | ------- | ------- | ------------ |
@@ -78,7 +78,7 @@ re-anchored forwards, so it never runs backwards — code that measures
 `Date.now() - start` simply sees time move faster. Measured on a replica of
 NOVA's break offer:
 
-| Wait | Real time | With λAdSpeed |
+| Wait | Real time | With AdSpeed |
 | ---- | --------- | ------------- |
 | “Skip in 10 s” wall-clock gate | 10 s | ~0.7 s |
 | “resumes in 20 s” offer countdown | 20 s | ~1.3 s |
@@ -193,4 +193,4 @@ a second.
 | `clock.js` | MAIN-world accelerator that runs the page's `Date.now()` at ad speed during a break |
 | `background.js` | Per-tab **AD** badge and the state the popup reads |
 | `popup.html/.css/.js` | Settings UI |
-| `icons/` | λ icon (16/48/128) |
+| `icons/` | fast-forward icon (16/48/128) |

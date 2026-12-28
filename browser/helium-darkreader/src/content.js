@@ -1,5 +1,5 @@
 /* =========================================================
-   λDark — content script
+   Dark — content script
    =========================================================
    Decides, per frame, whether to darken anything at all, then hands the
    theme and settings to the engine layer.

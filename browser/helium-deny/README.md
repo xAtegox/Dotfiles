@@ -1,11 +1,11 @@
-# λDeny
+# Deny
 
 Two kinds of interruption, answered before you ever see them:
 
 - **Notification prompts** — the browser-level "example.com wants to send you
-  notifications" bubble. λDeny pins the setting to *block*, so the prompt is
+  notifications" bubble. Deny pins the setting to *block*, so the prompt is
   never shown and the page is told "denied" by the browser itself.
-- **Cookie / consent banners** — the "We value your privacy" bar. λDeny finds
+- **Cookie / consent banners** — the "We value your privacy" bar. Deny finds
   the refusal button and presses it, or accepts, or just takes the banner off
   the screen, depending on the mode.
 
@@ -91,7 +91,7 @@ which is exactly what **Hide** mode is for, and it does that by removing the
 element rather than clicking anything.
 
 After a button is pressed, the banner is given a moment to remove itself; if it
-is still there 250 ms later λDeny takes it down and releases the page's scroll
+is still there 250 ms later Deny takes it down and releases the page's scroll
 lock.
 
 ## Limitations
@@ -119,4 +119,4 @@ lock.
 | `content.js` | Banner detection, button choice, hiding, scroll unlock |
 | `popup.html/.css/.js` | Settings UI, themed from the Noctalia palette |
 | `noctalia-theme.conf` | Symlink → `~/.local/state/noctalia/browser-theme.conf`, read by the popup |
-| `icons/` | λ icon (16/48/128) |
+| `icons/` | X icon (16/48/128) |

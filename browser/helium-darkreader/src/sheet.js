@@ -1,5 +1,5 @@
 /* =========================================================
-   λDark — stylesheet host
+   Dark — stylesheet host
    =========================================================
    One constructable stylesheet, adopted by the document and by every shadow
    root the engines walk into. Chrome shares the parsed rules across all of

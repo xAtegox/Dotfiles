@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "λDeny",
+  "name": "Deny",
   "version": "1.0.0",
   "description": "Denies notification prompts and answers cookie banners for you. Rejects by default; can accept or just hide them instead.",
 
@@ -18,7 +18,7 @@
 
   "action": {
     "default_popup": "popup.html",
-    "default_title": "λDeny",
+    "default_title": "Deny",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

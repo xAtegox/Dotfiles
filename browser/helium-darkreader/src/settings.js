@@ -1,5 +1,5 @@
 /* =========================================================
-   λDark — settings
+   Dark — settings
    =========================================================
    One flat bag of defaults, plus the per-site override resolution the
    content scripts and the UI both use. Everything lives in

@@ -1,4 +1,4 @@
-# λDark
+# Dark
 
 Dark Reader-style dark mode for Helium (and any Chromium browser), with the
 light/dark decision made by **Noctalia** instead of by the browser.

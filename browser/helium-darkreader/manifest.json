@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "λDark",
+  "name": "Dark",
   "version": "1.0.0",
   "description": "Dark Reader-style dark mode for Helium, driven by Noctalia's light/dark theme.",
 
@@ -21,7 +21,7 @@
 
   "action": {
     "default_popup": "src/ui/popup.html",
-    "default_title": "λDark",
+    "default_title": "Dark",
     "default_icon": {
       "16": "src/ui/icons/icon16.png",
       "48": "src/ui/icons/icon48.png",

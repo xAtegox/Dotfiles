@@ -1,5 +1,5 @@
 /* ---------------------------------------------------------------------------
- * λAdSpeed — service worker
+ * AdSpeed — service worker
  *
  * Purely a noticeboard: content scripts report "an ad is being sped up" and it
  * keeps a per-tab badge plus the state the popup asks for.
@@ -12,9 +12,9 @@ function setBadge(tabId, active, host) {
     chrome.action.setBadgeText({ tabId, text: active ? "AD" : "" });
     if (active) {
       chrome.action.setBadgeBackgroundColor({ tabId, color: "#D70C08" });
-      chrome.action.setTitle({ tabId, title: `λAdSpeed — racing an ad on ${host}` });
+      chrome.action.setTitle({ tabId, title: `AdSpeed — racing an ad on ${host}` });
     } else {
-      chrome.action.setTitle({ tabId, title: "λAdSpeed" });
+      chrome.action.setTitle({ tabId, title: "AdSpeed" });
     }
   } catch (_) {
     /* tab is gone */

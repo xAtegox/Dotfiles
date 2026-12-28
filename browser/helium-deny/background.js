@@ -1,5 +1,5 @@
 /* ---------------------------------------------------------------------------
- * λDeny — service worker
+ * Deny — service worker
  *
  * Two jobs:
  *
@@ -90,7 +90,7 @@ function setBadge(tabId, host) {
   try {
     chrome.action.setBadgeText({ tabId, text: "×" });
     chrome.action.setBadgeBackgroundColor({ tabId, color: "#E0A458" });
-    chrome.action.setTitle({ tabId, title: `λDeny — answered a prompt on ${host}` });
+    chrome.action.setTitle({ tabId, title: `Deny — answered a prompt on ${host}` });
   } catch (_) {
     /* tab is gone */
   }

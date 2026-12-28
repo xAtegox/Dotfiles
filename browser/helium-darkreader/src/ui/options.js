@@ -1,4 +1,4 @@
-/* λDark — options page */
+/* Dark — options page */
 
 (() => {
     'use strict';
@@ -271,7 +271,7 @@
     });
 
     $('reset').addEventListener('click', async () => {
-        if (!confirm('Reset every λDark setting, including per-site overrides?')) return;
+        if (!confirm('Reset every Dark setting, including per-site overrides?')) return;
 
         settings = LD.resolveSettings(null);
         await chrome.storage.local.set({ [LD.KEY_SETTINGS]: settings });

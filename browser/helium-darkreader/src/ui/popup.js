@@ -1,4 +1,4 @@
-/* λDark — popup */
+/* Dark — popup */
 
 (() => {
     'use strict';

@@ -1,5 +1,5 @@
 /* ---------------------------------------------------------------------------
- * λVim — vim-style keyboard scrolling
+ * Vim — vim-style keyboard scrolling
  *
  *   j / k     scroll down / up
  *   h / l     scroll left / right
