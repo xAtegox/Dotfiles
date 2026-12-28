@@ -102,22 +102,36 @@ ff_active_name() {
 	fi
 }
 ff_activate() {
-	local name="$1" cur
+	local name="$1"
 	[ -n "$name" ] || return 0
-	cur="$(ff_active_name)"
-	[ "$name" = "$cur" ] && [ -f "$FF_ACTIVE" ] && return 0
-	if [ -f "$FF_ACTIVE" ]; then
-		local park="${cur:-base}"
-		if [ ! -f "$FF_LIB/$park.jsonc" ]; then
-			cp -f "$FF_ACTIVE" "$FF_LIB/$park.jsonc"
+	# Serialise the swap: the picker and Noctalia's wallpaper_changed hook can
+	# both call this at once, and two racing swaps can lose config.jsonc.
+	# Also never park the live config unless the requested layout is actually
+	# there to move in — parking with nothing to replace it is what used to
+	# leave config.jsonc missing (fastfetch then fell back to its default look).
+	local lock="${XDG_RUNTIME_DIR:-/tmp}/ff_swap.lock"
+	(
+		flock 9
+		cur="$(ff_active_name)"
+		[ "$name" = "$cur" ] && [ -f "$FF_ACTIVE" ] && exit 0
+		if [ ! -f "$FF_LIB/$name.jsonc" ]; then
+			# Requested layout is missing: self-heal from the memo if we can,
+			# otherwise leave the live config alone.
+			if [ ! -f "$FF_ACTIVE" ] && [ -n "$cur" ] && [ -f "$FF_LIB/$cur.jsonc" ]; then
+				mv -f "$FF_LIB/$cur.jsonc" "$FF_ACTIVE"
+			fi
+			exit 1
 		fi
-		mv -f "$FF_ACTIVE" "$FF_LIB/$park.jsonc"
-	fi
-	if [ -f "$FF_LIB/$name.jsonc" ]; then
+		if [ -f "$FF_ACTIVE" ]; then
+			park="${cur:-base}"
+			if [ ! -f "$FF_LIB/$park.jsonc" ]; then
+				cp -f "$FF_ACTIVE" "$FF_LIB/$park.jsonc"
+			fi
+			mv -f "$FF_ACTIVE" "$FF_LIB/$park.jsonc"
+		fi
 		mv -f "$FF_LIB/$name.jsonc" "$FF_ACTIVE"
-	fi
-	printf '%s' "$name" >"$FF_MEMO"
-	return 0
+		printf '%s' "$name" >"$FF_MEMO"
+	) 9>"$lock"
 }
 # ────────────────────────────────────────────
 # Wayland apply pipeline (keeps wal custom colours; no xrdb/feh/xdotool)

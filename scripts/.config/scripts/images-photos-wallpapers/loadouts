@@ -84,25 +84,36 @@ ff_active_name() {
 	fi
 }
 ff_activate() {
-	local name="$1" cur
+	local name="$1"
 	[ -n "$name" ] || return 0
-	cur="$(ff_active_name)"
-	[ "$name" = "$cur" ] && [ -f "$FF_ACTIVE" ] && return 0
-	# Park the current config.jsonc back in the library under its remembered
-	# name. If it was never tracked (memo empty), park it as "base" so it's
-	# never lost.
-	if [ -f "$FF_ACTIVE" ]; then
-		local park="${cur:-base}"
-		if [ ! -f "$FF_LIB/$park.jsonc" ]; then
-			cp -f "$FF_ACTIVE" "$FF_LIB/$park.jsonc"
+	# Serialise the swap and never park the live config unless the requested
+	# layout is actually there to move in — parking with nothing to replace it
+	# is what used to leave config.jsonc missing (fastfetch then fell back to
+	# its default look).
+	local lock="${XDG_RUNTIME_DIR:-/tmp}/ff_swap.lock"
+	(
+		flock 9
+		cur="$(ff_active_name)"
+		[ "$name" = "$cur" ] && [ -f "$FF_ACTIVE" ] && exit 0
+		if [ ! -f "$FF_LIB/$name.jsonc" ]; then
+			if [ ! -f "$FF_ACTIVE" ] && [ -n "$cur" ] && [ -f "$FF_LIB/$cur.jsonc" ]; then
+				mv -f "$FF_LIB/$cur.jsonc" "$FF_ACTIVE"
+			fi
+			exit 1
 		fi
-		mv -f "$FF_ACTIVE" "$FF_LIB/$park.jsonc"
-	fi
-	if [ -f "$FF_LIB/$name.jsonc" ]; then
+		# Park the current config.jsonc back in the library under its remembered
+		# name. If it was never tracked (memo empty), park it as "base" so it's
+		# never lost.
+		if [ -f "$FF_ACTIVE" ]; then
+			park="${cur:-base}"
+			if [ ! -f "$FF_LIB/$park.jsonc" ]; then
+				cp -f "$FF_ACTIVE" "$FF_LIB/$park.jsonc"
+			fi
+			mv -f "$FF_ACTIVE" "$FF_LIB/$park.jsonc"
+		fi
 		mv -f "$FF_LIB/$name.jsonc" "$FF_ACTIVE"
-	fi
-	printf '%s' "$name" >"$FF_MEMO"
-	return 0
+		printf '%s' "$name" >"$FF_MEMO"
+	) 9>"$lock"
 }
 write_loadout() {
 	local file="$1" src="$2" wall="$3" be="$4" th="$5" ban="$6" ff="$7" kb="$8"

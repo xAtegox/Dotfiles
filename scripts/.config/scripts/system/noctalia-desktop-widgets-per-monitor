@@ -4,8 +4,10 @@
 # Noctalia desktop widgets bind to exactly one monitor (`output = "eDP-2"`),
 # so a widget only renders on the screen it was placed on (unlike the bar,
 # which Noctalia already creates per output). This script mirrors every
-# desktop widget onto the *other* connected monitors, scaling position and
-# size proportionally to each monitor's logical resolution. DPI is already
+# desktop widget onto the *other* connected monitors. Each mirror is scaled
+# uniformly (min of the width/height ratios, aspect ratio preserved) about the
+# monitor centre, so it keeps its proportions instead of being squashed when
+# monitors differ in one axis (e.g. 1920x1200 vs 1920x1080). DPI is already
 # handled by the compositor's per-output scale, so logical pixels are the
 # right unit — a 4K panel at scale 2 is the same logical size as a 1080p one.
 #
@@ -178,8 +180,27 @@ def set_key(line, key, value):
 
 
 def clone_block(block, base_id, connector, rx, ry, w, h):
-    """Clone a base widget block for `connector`, scaled by (rx, ry)."""
+    """Clone a base widget block for `connector`, scaled for its monitor.
+
+    The widget is scaled *uniformly* (both box dimensions by the same factor, so
+    its aspect ratio is preserved) — a monitor that is shorter or narrower gets a
+    proportionally smaller widget rather than a squashed one. Scaling width and
+    height by each screen's own ratio (rx vs ry) distorts widgets when monitors
+    differ in one axis only (e.g. 1920x1200 vs 1920x1080). The factor is
+    min(rx, ry) so the widget always fits. The whole cluster scales about the
+    monitor centre, which keeps the widgets' spacing and their relative layout.
+    """
     new_id = f"{base_id}{GEN_MARK}{connector}"
+    ref_w, ref_h = w / rx, h / ry
+    s = min(rx, ry)
+
+    def scale(key, val):
+        if key == "cx":  # positions scale about the monitor centre
+            return w / 2 + (val - ref_w / 2) * s
+        if key == "cy":
+            return h / 2 + (val - ref_h / 2) * s
+        return val * s  # box_width, box_height
+
     out = []
     for ln in block:
         stripped = ln.strip()
@@ -197,7 +218,7 @@ def clone_block(block, base_id, connector, rx, ry, w, h):
             if re.match(rf"^\s*{re.escape(key)}\s*=", ln):
                 val = block_number(block, key)
                 if val is not None:
-                    ln = set_key(ln, key, fmt(val * (rx if key in ("cx", "box_width") else ry)))
+                    ln = set_key(ln, key, fmt(scale(key, val)))
         # Placement box tracks the target monitor's logical size.
         if re.match(r"^\s*placement_width\s*=", ln):
             ln = set_key(ln, "placement_width", fmt(float(w)))
