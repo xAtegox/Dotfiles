@@ -4,7 +4,7 @@
 #     umbriel config set layout.gap <0-500>
 # dwm used Mod+G to decrease (incrgaps -3) and Mod+Shift+G to increase.
 
-cur="$(umbriel config get layout.gap 2>/dev/null || echo 8)"
+cur="$(umbriel config get layout.gap 2>/dev/null || echo 12)"
 step="${2:-3}"
 case "${1:-}" in
 inc)
@@ -16,7 +16,7 @@ dec)
     [ "$new" -lt 0 ] && new=0
     ;;
 reset)
-    new=8
+    new=12
     ;;
 *)
     echo "usage: $0 inc|dec|reset [step]" >&2
