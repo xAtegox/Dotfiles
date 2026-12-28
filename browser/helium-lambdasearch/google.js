@@ -8,46 +8,25 @@
     // of re-loading the page after it has already been built once.
     if (ensureNumParam()) return;
 
-    // wal-colors.css is a symlink to ~/.cache/wal/colors.css.
-    // Loading it via the static content_scripts "css" list works
-    // fine on our own extension pages but was silently failing
-    // when injected into google.com — likely the browser refusing
-    // to follow a symlink pointing outside the extension dir for
-    // a third-party page. Fetching it manually as an extension
-    // resource and inlining it as <style> uses the same code path
-    // that already works for index.html, sidestepping that.
-    //
-    // To make pywal colours hot-swappable the fetch is cache-busted
-    // with a timestamp and re-run on an interval, replacing the
-    // <style> in place whenever the generated CSS actually changes —
-    // no tab reload needed.
-    let walCss = "";
+    // theme.js merges the pywal ANSI palette with Noctalia's current-mode
+    // surface. Inline the merged palette as a <style>: the static
+    // content_scripts CSS can't follow a symlink pointing outside the
+    // extension dir on google.com, and this also hot-swaps live.
+    let paletteStyle = null;
 
-    function injectWalColors() {
-        try {
-            const url = chrome.runtime.getURL("wal-colors.css");
-            fetch(url + "?t=" + Date.now())
-                .then(res => res.text())
-                .then(css => {
-                    if (css === walCss) return;
-                    walCss = css;
+    if (window.LambdaTheme) {
+        window.LambdaTheme.subscribe(css => {
+            if (!paletteStyle) {
+                paletteStyle = document.createElement("style");
+                paletteStyle.id = "lambda-live-colors";
+                document.documentElement.appendChild(paletteStyle);
+            }
 
-                    let style = document.getElementById("lambda-wal-colors");
-                    if (!style) {
-                        style = document.createElement("style");
-                        style.id = "lambda-wal-colors";
-                        document.documentElement.appendChild(style);
-                    }
-                    style.textContent = css;
-                })
-                .catch(() => {});
-        } catch {}
+            if (paletteStyle.textContent !== css) {
+                paletteStyle.textContent = css;
+            }
+        });
     }
-
-    injectWalColors();
-    setInterval(() => {
-        if (!document.hidden) injectWalColors();
-    }, 4000);
 
     function getQuery() {
         return new URLSearchParams(window.location.search).get("q") || "";

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# luciole-apply-mode — make Luciole follow Noctalia's light/dark mode while
+# keeping Luciole's own built-in palettes.
+#
+# Luciole's "auto" color scheme reads [colors] from colors.toml and falls back
+# to its built-in *dark* palette when that file is absent, so it cannot follow
+# the mode by itself. Instead pin browser.color_scheme to the current mode:
+# Luciole then uses its own built-in light or dark palette. settings.toml is
+# live-reloaded, so open windows switch without a restart.
+
+[ -n "${WAYLAND_DISPLAY:-}" ] || exit 0
+
+settings="${XDG_CONFIG_HOME:-$HOME/.config}/luciole/settings.toml"
+
+mode="$(noctalia msg theme-mode-get 2>/dev/null || true)"
+case "$mode" in
+light | dark) ;;
+*) exit 0 ;;
+esac
+
+if [ ! -f "$settings" ]; then
+    mkdir -p "$(dirname "$settings")"
+    printf 'schema_version = 1\n\n[browser]\ncolor_scheme = "%s"\n' "$mode" >"$settings"
+fi
+
+tmp="$(mktemp)"
+cp -f "$settings" "$tmp"
+
+python3 - "$settings" "$mode" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+want = sys.argv[2]
+text = path.read_text()
+
+header = re.search(r'(?m)^\[browser\][ \t]*$', text)
+if not header:
+    sys.exit(0)
+
+start = header.end()
+rest = text[start:]
+next_table = re.search(r'(?m)^\[[^\]]+\][ \t]*$', rest)
+end = start + (next_table.start() if next_table else len(rest))
+block = text[start:end]
+
+key = re.compile(r'(?m)^[ \t]*color_scheme[ \t]*=[^\n]*$')
+line = f'color_scheme = "{want}"'
+
+if key.search(block):
+    new_block = key.sub(line, block, count=1)
+else:
+    new_block = "\n" + line + block
+
+new_text = text[:start] + new_block + text[end:]
+if new_text != text:
+    path.write_text(new_text)
+PY
+
+# Keep the previous settings if the edit produced something invalid.
+if ! luciole config validate "$settings" >/dev/null 2>&1; then
+    cp -f "$tmp" "$settings"
+    rm -f "$tmp"
+    exit 1
+fi
+
+rm -f "$tmp"
+exit 0

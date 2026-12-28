@@ -1,7 +1,8 @@
 /* =========================================================
    Search — new tab
-   Everything is driven by the pywal palette in wal-colors.css,
-   so the whole page re-themes the moment the colours change.
+   The 16 colour slots come from the pywal palette in wal-colors.css;
+   theme.js merges Noctalia's current-mode surface/primary over them, so
+   the whole page re-themes as the palette or light/dark mode changes.
    ========================================================= */
 
 :root {
@@ -19,12 +20,30 @@
   --glow: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
+/* pywal only writes one background/foreground pair (whichever mode `wal`
+   ran in), so on its own the page is stuck in that mode. Follow the system /
+   browser colour scheme instead: in light mode derive the opposite roles —
+   a white surface tinted by the palette's light "white", the palette's black
+   for text, and an accent darkened until it is readable on white. */
+@media (prefers-color-scheme: light) {
+  /* `:root:root` only bumps specificity: the merged palette is injected as
+     a late <style>, and the plain `:root` there would otherwise win over
+     this block and pull the page back to the pywal dark palette. */
+  :root:root {
+    --background: color-mix(in srgb, var(--color7, #f4f4f2) 7%, #ffffff);
+    --foreground: var(--color0, #1a1a1a);
+
+    --accent: color-mix(in srgb, var(--color4, #9d482b) 62%, #000000);
+    --accent-2: color-mix(in srgb, var(--color6, #ba9462) 55%, #000000);
+  }
+}
+
 * {
   box-sizing: border-box;
 }
 
 html {
-  color-scheme: dark;
+  color-scheme: light dark;
 }
 
 html,
@@ -116,8 +135,8 @@ main {
   height: auto;
   width: auto;
 
-  max-height: 200px;
-  max-width: min(320px, 62vw);
+  max-height: 220px;
+  max-width: min(350px, 64vw);
 
   filter: drop-shadow(0 8px 28px var(--glow));
 }

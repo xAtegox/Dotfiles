@@ -103,41 +103,28 @@ if (window.LambdaLogo) {
 
 
 /* =========================================================
-   pywal live reload
+   Palette live reload
    =========================================================
-   wal-colors.css is a symlink to ~/.cache/wal/colors.css. When
-   pywal regenerates the palette the file is rewritten on disk,
-   but the <link> in index.html was loaded once at page load.
-   Poll it with a cache-busting query string and keep a <style>
-   element (appended after the <link>, so it wins the cascade)
-   in sync so the colours hot-swap without closing the tab. */
+   theme.js merges the pywal ANSI palette with Noctalia's current light/dark
+   surface, and re-fetches both every few seconds. Keep a <style> after the
+   <link> so the merged palette wins the cascade and hot-swaps without
+   closing the tab. */
 
-const WAL_POLL_MS = 3000;
-let walStyle = null;
+let paletteStyle = null;
 
-async function loadWalColors() {
-  try {
-    const res = await fetch("wal-colors.css?t=" + Date.now());
-    if (!res.ok) return;
-
-    const css = await res.text();
-
-    if (!walStyle) {
-      walStyle = document.createElement("style");
-      walStyle.id = "wal-live-colors";
-      document.head.appendChild(walStyle);
+if (window.LambdaTheme) {
+  window.LambdaTheme.subscribe((css) => {
+    if (!paletteStyle) {
+      paletteStyle = document.createElement("style");
+      paletteStyle.id = "lambda-live-colors";
+      document.head.appendChild(paletteStyle);
     }
 
-    if (walStyle.textContent !== css) {
-      walStyle.textContent = css;
+    if (paletteStyle.textContent !== css) {
+      paletteStyle.textContent = css;
     }
-  } catch {
-    /* keep whatever colours we already have */
-  }
+  });
 }
-
-loadWalColors();
-setInterval(loadWalColors, WAL_POLL_MS);
 
 
 /* =========================================================

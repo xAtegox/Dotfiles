@@ -23,6 +23,7 @@
         "google.css"
       ],
       "js": [
+        "theme.js",
         "logo.js",
         "google.js"
       ],
@@ -32,7 +33,7 @@
 
   "web_accessible_resources": [
     {
-      "resources": ["banner.xpm", "wal-colors.css"],
+      "resources": ["banner.xpm", "wal-colors.css", "noctalia-theme.conf"],
       "matches": ["https://www.google.com/*"]
     }
   ]
