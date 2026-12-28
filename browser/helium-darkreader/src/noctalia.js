@@ -19,6 +19,12 @@
      foreground #c7c8c8
      surface_container #303334
      accent #bec0b2
+
+   Only the `mode` line is used. The palette lines are ignored on purpose:
+   the extension takes the dark/light decision from the desktop but paints
+   with its own neutral colours (color.js), so it does not follow pywal. The
+   palette is still written to the file because other extensions
+   (helium-search, helium-vim, helium-deny) do colour themselves with it.
    ========================================================= */
 
 (function (LD) {
@@ -32,42 +38,27 @@
             return match ? match[1] : null;
         };
 
-        const colour = key => {
-            const raw = read(key);
-            if (!raw) return null;
-            const parsed = LD.parse(raw);
-            return parsed ? { r: parsed.r, g: parsed.g, b: parsed.b } : null;
-        };
-
-        const background = colour('background');
-        const foreground = colour('foreground');
-        const surface = colour('surface_container');
-        const accent = colour('accent');
-
-        /* Prefer the mode Noctalia reports. Falling back to the surface
-           luminance keeps things working if the file was written by an older
-           version of the script that only carried colours. */
+        /* Prefer the mode Noctalia reports. The background is still read, but
+           only to fall back on its luminance if an older script wrote colours
+           without a mode line — it never reaches the engines as a colour. */
         const reported = read('mode');
         let mode = reported === 'dark' || reported === 'light' ? reported : null;
+
         if (!mode) {
+            const raw = read('background');
+            const background = raw ? LD.parse(raw) : null;
             mode = background && LD.luminance(background) > 0.5 ? 'light' : 'dark';
         }
 
-        const fallback = LD.FALLBACK_THEME;
-
-        return {
-            mode,
-            background: background || fallback.background,
-            text: foreground || fallback.text,
-            surface: surface || background || fallback.surface,
-            accent: accent || foreground || fallback.accent,
-        };
+        return LD.themeForMode(mode);
     }
 
     LD.parseNoctalia = parseNoctalia;
 
-    /* Two themes are never identical when the file has not changed, so the
-       polling loop can compare the raw text instead of the parsed object. */
+    /* Compares the whole theme, not just the mode: a profile that still has an
+       older pywal palette in chrome.storage.local then reads as "different"
+       and is refreshed to the built-in colours on the next poll. Two themes
+       built by themeForMode() are identical when their modes match. */
     LD.themesEqual = function (a, b) {
         if (!a || !b) return false;
         if (a.mode !== b.mode) return false;

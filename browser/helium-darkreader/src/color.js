@@ -289,13 +289,46 @@
     LD.darkGraphic = darkGraphic;
     LD.mapTokens = mapTokens;
 
-    /* Used until the Noctalia palette has been read, and whenever Noctalia is
-       not running at all. These are Noctalia's own dark defaults. */
-    LD.FALLBACK_THEME = {
-        mode: 'dark',
-        background: { r: 0x21, g: 0x24, b: 0x25 },
-        text: { r: 0xc7, g: 0xc8, b: 0xc8 },
-        surface: { r: 0x30, g: 0x33, b: 0x34 },
-        accent: { r: 0xbe, g: 0xc0, b: 0xb2 },
+    /* The extension does not follow the desktop's pywal palette. Noctalia is
+       still consulted for the dark/light decision, but pages (and this UI) are
+       painted with these built-in neutral colours instead of whatever colours
+       the current wallpaper produced — so darkening a light page always lands
+       on the same neutral dark, and the result does not shift every time the
+       wallpaper changes.
+
+       Only `dark` is ever applied to pages: on a light desktop the engines are
+       not run at all. The `light` entry exists so the popup and options pages
+       have a matching palette to paint themselves with. */
+    LD.THEMES = {
+        dark: {
+            background: { r: 0x21, g: 0x24, b: 0x25 },
+            text: { r: 0xc7, g: 0xc8, b: 0xc8 },
+            surface: { r: 0x30, g: 0x33, b: 0x34 },
+            accent: { r: 0xbe, g: 0xc0, b: 0xb2 },
+        },
+        light: {
+            background: { r: 0xff, g: 0xff, b: 0xff },
+            text: { r: 0x1f, g: 0x23, b: 0x28 },
+            surface: { r: 0xf2, g: 0xf3, b: 0xf5 },
+            accent: { r: 0x3a, g: 0x5a, b: 0x8a },
+        },
     };
+
+    /* Build the theme object the engines and UI expect, for a given mode. */
+    LD.themeForMode = function (mode) {
+        const resolved = mode === 'light' ? 'light' : 'dark';
+        const palette = LD.THEMES[resolved];
+
+        return {
+            mode: resolved,
+            background: palette.background,
+            text: palette.text,
+            surface: palette.surface,
+            accent: palette.accent,
+        };
+    };
+
+    /* Used until the Noctalia mode has been read, and whenever Noctalia is not
+       running at all. */
+    LD.FALLBACK_THEME = LD.themeForMode('dark');
 })(globalThis.LD || (globalThis.LD = {}));

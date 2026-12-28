@@ -29,11 +29,15 @@
             </div>
 
             <p class="note">
-                The mode and palette come from
+                Only the dark/light <em>mode</em> comes from
                 <code>~/.local/state/noctalia/browser-theme.conf</code>, which
-                <code>~/.config/scripts/system/noctalia-browser-theme</code> rewrites on every
-                <code>theme_mode_changed</code> and <code>colors_changed</code> hook. That file is
-                symlinked into this extension as <code>noctalia-theme.conf</code>.
+                <code>~/.config/scripts/system/noctalia-browser-theme</code> rewrites whenever the
+                theme mode changes. That file is symlinked into this extension as
+                <code>noctalia-theme.conf</code>.
+            </p>
+            <p class="note">
+                The palette in that file is ignored — pages and this UI use the extension's own
+                neutral dark and light colours, so darkening never shifts with the wallpaper.
             </p>
             <p class="note" id="theme-warning"></p>
             <p class="note" id="theme-status"></p>

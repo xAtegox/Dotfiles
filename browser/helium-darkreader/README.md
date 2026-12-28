@@ -27,6 +27,13 @@ dotfiles/browser/helium-darkreader/noctalia-theme.conf
 chrome-extension://…/noctalia-theme.conf        ← fetched by the extension
 ```
 
+The extension reads **only the `mode` line** from it. Noctalia still decides
+whether pages are darkened, but the palette in the file is ignored: pages are
+painted with the extension's own neutral dark surface (`color.js`), so a
+darkened page looks the same whatever wallpaper produced the current theme.
+(Other extensions — helium-search, helium-vim, helium-deny — do read the
+palette, which is why the hook script still writes it.)
+
 `~/.config/scripts/system/noctalia-browser-theme` writes that file. It takes
 the resolved mode from `noctalia msg theme-mode-get` and the palette from the
 active palette file's `dark` or `light` section (`~/.config/noctalia/palettes/…`
@@ -37,7 +44,7 @@ community one). It is wired into three hooks in
 | Hook | Why |
 | --- | --- |
 | `theme_mode_changed` | light/dark flip |
-| `colors_changed` | wallpaper palette resolved, so the page matches the new colours |
+| `colors_changed` | wallpaper palette resolved, so the colour-using extensions repaint |
 | `started` | the file always exists, even before the first flip |
 
 The palette is read from the palette file rather than from `kitty/themes/bar.conf`
@@ -47,18 +54,15 @@ fire more than once per toggle, with the last firing still landing before the
 template is rewritten. Reading `bar.conf` there catches the previous mode's
 palette, and the file ends up saying `mode dark` next to a light surface.
 
-That is not cosmetic. The engine darkens pages onto `background` and lightens
-text onto the same value, so a dark mode paired with a light surface paints
+That matters because the file's mode has to agree with its palette for the
+extensions that *do* use the colours: they darken onto `background` and lighten
+text onto the same value, so a dark mode paired with a light surface would paint
 light text on a near-white page. The palette file is keyed by mode and written
 before the templates run, so it has no such race. `bar.conf` is kept as the
 fallback for palette sources with no readable file (builtin, wallpaper), and is
 given a short grace period to catch up before being trusted. Whatever the
 source, the last step re-derives the mode from the surface colour, so a mode
 that disagrees with its own palette cannot be written at all.
-
-Because the file carries the *palette* as well as the mode, dark pages land on
-exactly the same surface colour as the rest of the desktop rather than on Dark
-Reader's fixed grey.
 
 The top frame polls the file every 2s (a local file read, essentially free) and
 publishes the result to `chrome.storage.local`; every other frame — including
@@ -127,8 +131,8 @@ untouched, and it has to parse every rule on the page.
 
 One `invert(1) hue-rotate(180deg)` on `<html>`, then the same filter again on
 every media element so photographs and video come back the right way up. The
-background is pre-inverted, so the page lands on the Noctalia surface colour
-rather than on black.
+background is pre-inverted, so the page lands on the extension's neutral dark
+surface rather than on black.
 
 Effectively free — no DOM walking, no style recalculation — and the crudest
 result: brand colours shift, and background images set from a class rather than
