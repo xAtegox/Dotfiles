@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# autobright - Auto set monitor brightness based on ambient light from camera.
+#
+# If you manually change the brightness (keyboard, brightnessctl, etc.), the
+# script detects it and leaves your setting alone. As soon as you set the
+# brightness close to what the camera would pick, it resumes auto control.
+#
+# Usage:
+#   autobright               # one-time check & set
+#   autobright --watch       # continuous monitoring
+#   autobright --help        # full options
+
+set -euo pipefail
+
+# --- Defaults ---------------------------------------------------------------
+DEVICE="/dev/video0"
+SAMPLE_SIZE="320x240"
+MIN_BRIGHT=4          # Minimum output brightness % (night / dark room)
+MAX_BRIGHT=100        # Maximum output brightness % (day / bright room)
+MANUAL_TOLERANCE=10   # % difference that counts as "close" (default: 5)
+STATE_FILE="/tmp/autobright_state"
+# ---------------------------------------------------------------------------
+
+usage() {
+  cat <<EOF
+Usage: autobright [OPTIONS]
+
+Automatically set the monitor backlight brightness according to the ambient
+light level seen by the camera. If you manually change the brightness, the
+script detects it and leaves your setting alone.
+
+Options:
+  -d, --device DEV     Video device (default: /dev/video0)
+  -s, --size WxH       Capture resolution (default: 320x240)
+  -m, --min-bright PCT Minimum output brightness % (default: 4)
+  -M, --max-bright PCT Maximum output brightness % (default: 100)
+  -i, --invert         Invert mapping: dark room -> brighter screen (default: no)
+  -t, --tolerance PCT  % difference treated as "close" (default: 5)
+  -w, --watch          Continuous monitoring (default: 5s interval)
+  -h, --help           Show this help
+
+Examples:
+  autobright                    # one-time check & set
+  autobright --watch            # run continuously
+  autobright --invert           # dark room -> brighter screen
+EOF
+}
+
+# --- Argument parsing -------------------------------------------------------
+
+WATCH_MODE=false
+INTERVAL=5
+INVERT=false
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -d|--device)     DEVICE="$2"; shift 2 ;;
+    -s|--size)       SAMPLE_SIZE="$2"; shift 2 ;;
+    -m|--min-bright) MIN_BRIGHT="$2"; shift 2 ;;
+    -M|--max-bright) MAX_BRIGHT="$2"; shift 2 ;;
+    -i|--invert)     INVERT=true; shift ;;
+    -t|--tolerance)  MANUAL_TOLERANCE="$2"; shift 2 ;;
+    -w|--watch)      WATCH_MODE=true; INTERVAL="$2"; shift 2 ;;
+    -h|--help)       usage; exit 0 ;;
+    *) echo "Unknown option: $1"; usage; exit 1 ;;
+  esac
+done
+
+# --- Backlight helpers ------------------------------------------------------
+
+# Return current brightness as a percentage (0-100).
+get_current_pct() {
+  local cur max
+  if command -v brightnessctl >/dev/null 2>&1; then
+    cur=$(brightnessctl -q get 2>/dev/null) || cur=0
+    max=$(brightnessctl -q max 2>/dev/null) || max=100
+  else
+    local d="/sys/class/backlight/nvidia_wmi_ec_backlight"
+    cur=$(cat "$d/brightness" 2>/dev/null) || cur=0
+    max=$(cat "$d/max_brightness" 2>/dev/null) || max=100
+  fi
+  [[ "$cur" =~ ^[0-9]+$ ]] || cur=0
+  [[ "$max" =~ ^[0-9]+$ ]] || max=100
+  (( max <= 0 )) && max=100
+  echo $(( cur * 100 / max ))
+}
+
+# Set brightness to a percentage (0-100).
+set_brightness() {
+  local pct="$1"
+  if command -v brightnessctl >/dev/null 2>&1; then
+    brightnessctl -q set "${pct}%" 2>/dev/null
+  else
+    local d="/sys/class/backlight/nvidia_wmi_ec_backlight"
+    local max
+    max=$(cat "$d/max_brightness" 2>/dev/null) || max=200
+    local raw=$(( pct * max / 100 ))
+    echo "$raw" >"$d/brightness" 2>/dev/null || true
+  fi
+}
+
+# --- State ------------------------------------------------------------------
+
+load_last_script_brightness() {
+  if [[ -f "$STATE_FILE" ]]; then
+    cat "$STATE_FILE" 2>/dev/null
+  fi
+}
+
+save_last_script_brightness() {
+  echo "$1" >"$STATE_FILE"
+}
+
+# --- Camera analysis --------------------------------------------------------
+
+analyze_frame() {
+  local frame_file mean
+  frame_file=$(mktemp --suffix=.jpg)
+
+  for attempt in 1 2; do
+    if ffmpeg -y -loglevel error \
+      -fflags nobuffer -flags low_delay \
+      -f v4l2 -input_format mjpeg -video_size "$SAMPLE_SIZE" \
+      -i "$DEVICE" -vframes 1 -vf "format=gray,scale=320:240" \
+      -q:v 2 "$frame_file" 2>/dev/null; then
+      break
+    fi
+    sleep 0.3
+  done
+
+  if [[ ! -s "$frame_file" ]]; then
+    rm -f "$frame_file"
+    echo "Error: Failed to capture frame from $DEVICE" >&2
+    return 1
+  fi
+
+  mean=$(identify -format '%[fx:mean]' "$frame_file" 2>/dev/null | awk '{print int($1 * 255)}')
+  rm -f "$frame_file"
+
+  if [[ -z "$mean" || ! "$mean" =~ ^[0-9]+$ ]]; then
+    echo "Error: Failed to compute mean brightness from frame" >&2
+    return 1
+  fi
+
+  echo "$mean"
+}
+
+# Map camera light (0-255) -> brightness percentage (MIN..MAX).
+map_brightness() {
+  local light="$1"
+  local pct=$(( light * 100 / 255 ))
+  (( pct < MIN_BRIGHT )) && pct=$MIN_BRIGHT
+  (( pct > MAX_BRIGHT )) && pct=$MAX_BRIGHT
+  if $INVERT; then
+    pct=$(( MIN_BRIGHT + MAX_BRIGHT - pct ))
+  fi
+  echo "$pct"
+}
+
+# --- Core logic -------------------------------------------------------------
+
+apply_brightness() {
+  local light="$1"
+  local desired current last_script diff
+
+  desired=$(map_brightness "$light")
+  current=$(get_current_pct)
+  last_script=$(load_last_script_brightness)
+
+  # Detect manual override: only if the script has set a value before.
+  if [[ -n "$last_script" && "$last_script" =~ ^[0-9]+$ ]]; then
+    diff=$(( current > desired ? current - desired : desired - current ))
+
+    if (( diff > MANUAL_TOLERANCE )); then
+      # Manual change is too far from what the camera would set -> leave alone
+      save_last_script_brightness "$current"
+      printf 'Light: %3d  Camera wants: %3d%%  Current: %3d%%  (manual — leaving alone)\n' \
+        "$light" "$desired" "$current"
+      return 0
+    fi
+  fi
+
+  # Auto mode: apply camera-based brightness.
+  set_brightness "$desired"
+  save_last_script_brightness "$desired"
+  printf 'Light: %3d  Output brightness: %3d%%\n' "$light" "$desired"
+}
+
+# --- Main -------------------------------------------------------------------
+
+if $WATCH_MODE; then
+  echo "Monitoring light level every ${INTERVAL}s (Ctrl+C to stop)..."
+  while true; do
+    light=$(analyze_frame) || continue
+    apply_brightness "$light"
+    sleep "$INTERVAL"
+  done
+else
+  light=$(analyze_frame) || exit 1
+  apply_brightness "$light"
+fi

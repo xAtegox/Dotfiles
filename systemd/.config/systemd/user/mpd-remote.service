@@ -1,0 +1,13 @@
+[Unit]
+Description=MPD remote (web/PWA remote control)
+After=network.target mpd.service
+
+[Service]
+Type=simple
+Environment=PORT=8080
+ExecStart=/usr/bin/env python3 /home/atego/.local/share/mpd-remote/server.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

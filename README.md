@@ -12,22 +12,26 @@ paths). Read a script before reusing it.
 
 ## Contents
 
-| Package           | Links into                  | What it is |
-| ----------------- | --------------------------- | ---------- |
-| `btop`            | `~/.config/btop`            | System monitor |
-| `config-wal`      | `~/.config/wal`             | pywal backends, colorschemes, templates, hooks |
-| `dunst`           | `~/.config/dunst`           | Notification daemon |
-| `fastfetch`       | `~/.config/fastfetch`       | Fastfetch layouts and logo images |
-| `kitty`           | `~/.config/kitty`           | Terminal |
-| `lazygit`         | `~/.config/lazygit`         | Git TUI |
-| `mpd`             | `~/.config/mpd`             | Music Player Daemon |
-| `mpd-discord-rpc` | `~/.config/mpd-discord-rpc` | Discord rich presence for MPD |
-| `mprisence`       | `~/.config/mprisence`       | Discord rich presence for MPRIS players |
-| `nvim`            | `~/.config/nvim`            | Neovim (LazyVim-based) |
-| `picom`           | `~/.config/picom`           | X11 compositor (old X11 side) |
-| `rmpc`            | `~/.config/rmpc`            | Rust MPD client |
-| `scripts`         | `~/.config/scripts`         | Scripts bound to WM/bar keybinds |
-| `yazi`            | `~/.config/yazi`            | Terminal file manager |
+| Package               | Links into                  | What it is |
+| --------------------- | --------------------------- | ---------- |
+| `asus-kbd-backlight`  | `~/.config/asus-kbd-backlight` | ASUS TUF keyboard backlight init (script, udev rule, installer) |
+| `btop`                | `~/.config/btop`            | System monitor |
+| `config-wal`          | `~/.config/wal`             | pywal backends, colorschemes, templates, hooks |
+| `dunst`               | `~/.config/dunst`           | Notification daemon |
+| `fastfetch`           | `~/.config/fastfetch`       | Fastfetch layouts and logo images |
+| `kitty`               | `~/.config/kitty`           | Terminal |
+| `lazygit`             | `~/.config/lazygit`         | Git TUI |
+| `local-bin`           | `~/.local/bin`              | Standalone scripts: `opencode-askpass`, `loadouts-gui`, `autobright` |
+| `mpd`                 | `~/.config/mpd`             | Music Player Daemon |
+| `mpd-discord-rpc`     | `~/.config/mpd-discord-rpc` | Discord rich presence for MPD |
+| `mpd-remote`          | `~/.local/share/mpd-remote` | Web/PWA remote control for MPD |
+| `mprisence`           | `~/.config/mprisence`       | Discord rich presence for MPRIS players |
+| `nvim`                | `~/.config/nvim`            | Neovim (LazyVim-based) |
+| `picom`               | `~/.config/picom`           | X11 compositor (old X11 side) |
+| `rmpc`                | `~/.config/rmpc`            | Rust MPD client |
+| `scripts`             | `~/.config/scripts`         | Scripts bound to WM/bar keybinds |
+| `systemd`             | `~/.config/systemd/user`    | Custom systemd user units and drop-ins (see [systemd user services](#systemd-user-services)) |
+| `yazi`                | `~/.config/yazi`            | Terminal file manager |
 
 Configs for Doom Emacs, Umbriel, Noctalia, Luciole and Zed are not in this repo
 and live in their own locations under `$HOME`.
@@ -70,13 +74,13 @@ cd ~/Linux_Config/dotfiles
 Dry run first. `-n` prints what would happen and changes nothing:
 
 ```sh
-stow -nv -t "$HOME" btop config-wal dunst fastfetch kitty lazygit mpd mpd-discord-rpc mprisence nvim picom rmpc scripts yazi
+stow -nv -t "$HOME" asus-kbd-backlight btop config-wal dunst fastfetch kitty lazygit local-bin mpd mpd-discord-rpc mpd-remote mprisence nvim picom rmpc scripts systemd yazi
 ```
 
 Stow everything:
 
 ```sh
-stow -v -t "$HOME" btop config-wal dunst fastfetch kitty lazygit mpd mpd-discord-rpc mprisence nvim picom rmpc scripts yazi
+stow -v -t "$HOME" asus-kbd-backlight btop config-wal dunst fastfetch kitty lazygit local-bin mpd mpd-discord-rpc mpd-remote mprisence nvim picom rmpc scripts systemd yazi
 ```
 
 Stow one package:
@@ -133,6 +137,66 @@ X11 leftovers, only for the old dwm side:
 
 Laptop:
 - `asusctl` (keyboard backlight colour sync)
+
+## systemd user services
+
+The units are user services (`systemctl --user`), not system ones. The custom
+unit files live in the `systemd` package and get stowed to
+`~/.config/systemd/user/`. Payloads they call live in their own packages:
+`asus-kbd-backlight` and `mpd-remote` (and `scripts` for the last row below).
+
+Custom units (stowed from the `systemd` package):
+
+| Unit | What it does |
+| ---- | ------------ |
+| `asus-kbd-backlight.service` | Runs `~/.config/asus-kbd-backlight/asus-kbd-backlight-init.py` (`asus-kbd-backlight` package) to light the ASUS TUF keyboard LEDs on cold boot |
+| `mpd-remote.service` | Serves `mpd-remote` (web/PWA MPD remote) from `~/.local/share/mpd-remote/server.py` (`mpd-remote` package) on `PORT=8080` |
+| `noctalia-spectrum-pin.service` | Runs `~/.config/scripts/audio-video/noctalia-spectrum-pin` (shipped in the `scripts` package) to pin the Noctalia visualizer to the "Chat" monitor. Present but **not** enabled. |
+
+Drop-in: `systemd/.config/systemd/user/mpd.service.d/override.conf` runs MPD from
+`~/.config/mpd/mpd.conf` in the foreground with `--no-daemon`.
+
+> These units are stowed, so their real files sit in the repo and
+> `~/.config/systemd/user/` only holds symlinks. `systemctl --user enable` works
+> normally (it reports stowed units as `linked` until enabled). **`disable`
+> removes the stow symlink**, so re-link after disabling:
+>
+> ```sh
+> systemctl --user disable --now <unit>
+> stow -R -t "$HOME" systemd
+> ```
+
+Units enabled on this machine: `asus-kbd-backlight`, `mpd-remote`, `mpd`,
+`mpd-mpris`, `pipewire`, `pipewire-pulse`, `wireplumber`, `xdg-user-dirs`
+(plus the `pipewire`, `pipewire-pulse` and `gnome-keyring-daemon` sockets).
+
+Enable and start them (a user manager needs `--user`; run `daemon-reload` after
+adding or editing a unit file):
+
+```sh
+# pick up new/changed unit files
+systemctl --user daemon-reload
+
+# enable at login and start now
+systemctl --user enable --now asus-kbd-backlight.service mpd-remote.service
+systemctl --user enable --now mpd.service mpd-mpris.service
+systemctl --user enable --now pipewire.service pipewire-pulse.service wireplumber.service
+```
+
+Inspect, control and troubleshoot:
+
+```sh
+systemctl --user status mpd.service      # state + recent log
+systemctl --user restart mpd.service
+systemctl --user disable --now mpd-remote.service   # then: stow -R -t "$HOME" systemd
+journalctl --user -u mpd-remote.service -f
+```
+
+To keep user services running without an active login session:
+
+```sh
+sudo loginctl enable-linger "$USER"
+```
 
 ## Notes
 

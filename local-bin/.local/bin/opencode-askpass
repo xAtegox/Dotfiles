@@ -1,0 +1,12 @@
+#!/bin/sh
+# GUI askpass helper used by sudo.
+# Invoked by the ~/.local/bin/sudo wrapper via `sudo -A`.
+# sudo passes its prompt text as the first argument.
+prompt="${1:-Password required for sudo}"
+
+# Make sure a display is available even if the calling environment lacks one.
+[ -n "${WAYLAND_DISPLAY:-}" ] || WAYLAND_DISPLAY="wayland-0"
+[ -n "${DISPLAY:-}" ] || DISPLAY=":0"
+export WAYLAND_DISPLAY DISPLAY
+
+exec zenity --password --title="sudo" --text="$prompt" 2>/dev/null

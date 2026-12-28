@@ -1,0 +1,5 @@
+# ASUS TUF A16 (FA608UH) keyboard controller: I2C-HID 0B05:19b6
+# Make the hidraw node accessible to group wheel so the per-user
+# systemd service can send the HID Lighting "autonomous mode" report
+# without needing root at every boot.
+SUBSYSTEM=="hidraw", ATTRS{id/vendor}=="0b05", ATTRS{id/product}=="19b6", MODE="0660", GROUP="wheel"

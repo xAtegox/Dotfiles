@@ -1,0 +1,15 @@
+[Unit]
+Description=Pin Noctalia visualizer capture to the JBL Quantum610 "Chat" monitor
+Documentation=file:%h/.config/scripts/audio-video/noctalia-spectrum-pin
+After=pipewire.service wireplumber.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.config/scripts/audio-video/noctalia-spectrum-pin
+Restart=on-failure
+RestartSec=3
+Nice=10
+
+[Install]
+WantedBy=default.target

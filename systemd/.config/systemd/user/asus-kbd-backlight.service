@@ -1,0 +1,19 @@
+[Unit]
+Description=ASUS TUF keyboard backlight HID init (fixes dark LEDs on cold boot)
+Documentation=https://github.com/pierrecvn/asus-tuf-kbd-backlight
+# The keyboard controller only lights up after it receives a HID
+# "Lamp Array Control / autonomous mode" feature report, which Windows
+# sends at boot via Armoury Crate but Linux never does.
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.config/asus-kbd-backlight/asus-kbd-backlight-init.py --retry 10 --retry-delay 2
+RemainAfterExit=yes
+# /dev/hidraw3 is granted to group wheel by 99-asus-kbd-hid.rules; the user
+# is already in wheel, so no SupplementaryGroups= is needed (and a user
+# manager cannot apply one -> status 216/GROUP).
+
+[Install]
+WantedBy=default.target

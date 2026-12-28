@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<title>mpd remote</title>
+<meta name="theme-color" content="#0b0b12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MPD">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="bg"></div>
+
+<header id="topbar">
+  <div class="brand">
+    <button id="back" class="icon-btn back hidden" title="Back" aria-label="Back">&#8592;</button>
+    <span class="logo">&#9836;</span>
+    <span id="crumb" class="name">Music</span>
+    <span id="conn" class="dot" title="connecting&hellip;"></span>
+  </div>
+  <div class="top-actions">
+    <a id="get-app" class="icon-btn" href="/app.apk" title="Get the Android app" aria-label="Get the Android app">&#129302;</a>
+    <button id="btn-search" class="icon-btn" title="Search" aria-label="Search">&#128269;</button>
+    <button id="btn-outputs" class="icon-btn" title="Audio output" aria-label="Audio output">&#128266;</button>
+  </div>
+</header>
+
+<div id="searchbar" class="searchbar hidden">
+  <input id="search" type="search" placeholder="Search albums, artists, tracks&hellip;" autocomplete="off" enterkeyhint="search">
+  <button id="search-close" class="icon-btn" aria-label="Close search">&#10005;</button>
+</div>
+
+<main id="view">
+  <div id="skeleton" class="grid">
+    <div class="card skel"></div><div class="card skel"></div>
+    <div class="card skel"></div><div class="card skel"></div>
+    <div class="card skel"></div><div class="card skel"></div>
+  </div>
+  <div id="grid" class="grid"></div>
+  <div id="results" class="list hidden"></div>
+  <p id="empty" class="empty hidden"></p>
+</main>
+
+<!-- Album detail -->
+<section id="album" class="sheet hidden" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn back" data-close="album">&#8592;</button>
+  </div>
+  <div class="album-hero">
+    <img id="al-cover" class="hero-cover" alt="">
+    <h2 id="al-title"></h2>
+    <p id="al-sub" class="muted"></p>
+    <div class="row gap">
+      <button id="al-play" class="btn primary">&#9654;&nbsp;Play</button>
+      <button id="al-shuffle" class="btn">&#8646;&nbsp;Shuffle</button>
+      <button id="al-queue" class="btn ghost">&#43;&nbsp;Queue</button>
+    </div>
+  </div>
+  <ol id="al-tracks" class="tracks"></ol>
+</section>
+
+<!-- Now playing -->
+<section id="now" class="sheet now hidden" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn back" data-close="now">&#8964;</button>
+    <button id="now-queue" class="icon-btn" title="Queue">&#9776;</button>
+  </div>
+  <div class="np">
+    <div class="np-art-wrap">
+      <img id="np-cover" class="np-art" alt="">
+      <div class="np-art-ph">&#9836;</div>
+    </div>
+    <div class="np-meta">
+      <h2 id="np-title">&nbsp;</h2>
+      <p id="np-artist" class="muted">&nbsp;</p>
+    </div>
+    <div class="progress" id="np-progress">
+      <input id="np-seek" type="range" min="0" max="1000" value="0" step="1">
+      <div class="times"><span id="np-elapsed">0:00</span><span id="np-total">0:00</span></div>
+    </div>
+    <div class="controls">
+      <button id="np-prev" class="ctl">&#9198;</button>
+      <button id="np-play" class="ctl big">&#9654;</button>
+      <button id="np-next" class="ctl">&#9197;</button>
+    </div>
+    <div class="mini-row">
+      <button id="np-repeat" class="chip" title="Repeat">&#128257;</button>
+      <button id="np-random" class="chip" title="Shuffle">&#8646;</button>
+      <div class="vol">
+        <span>&#128266;</span>
+        <input id="np-vol" type="range" min="0" max="100" value="80" step="1">
+      </div>
+      <button id="np-out" class="chip" title="Output">&#9724;</button>
+    </div>
+  </div>
+</section>
+
+<!-- Queue -->
+<section id="queueview" class="sheet hidden" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn back" data-close="queueview">&#8592;</button>
+    <h2>Queue</h2>
+    <button id="queue-clear" class="icon-btn" title="Clear">&#128465;</button>
+  </div>
+  <ol id="queue-list" class="tracks"></ol>
+</section>
+
+<!-- Outputs picker -->
+<section id="outputs" class="sheet small hidden" aria-hidden="true">
+  <div class="sheet-head">
+    <button class="icon-btn back" data-close="outputs">&#8592;</button>
+    <h2>Audio output</h2>
+  </div>
+  <ul id="outputs-list" class="opts"></ul>
+</section>
+
+<!-- Mini player -->
+<div id="mini" class="mini hidden">
+  <img id="mini-cover" class="mini-cover" alt="">
+  <div class="mini-meta">
+    <div id="mini-title" class="mini-title"></div>
+    <div id="mini-artist" class="mini-artist muted"></div>
+  </div>
+  <div class="mini-progress"><i id="mini-fill"></i></div>
+  <button id="mini-prev" class="ctl small">&#9198;</button>
+  <button id="mini-play" class="ctl small accent">&#9654;</button>
+  <button id="mini-next" class="ctl small">&#9197;</button>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<div id="install" class="install hidden">
+  <span>Install as an app?</span>
+  <button id="install-yes" class="btn small primary">Install</button>
+  <button id="install-no" class="btn small ghost">Later</button>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

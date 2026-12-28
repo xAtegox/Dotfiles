@@ -1,0 +1,522 @@
+#!/usr/bin/env python3
+# loadouts-gui — a clean GUI for *creating* loadouts.
+#
+# A "loadout" bundles: a wallpaper + pywal backend, an Emacs banner, a
+# fastfetch logo layout and a keyboard-backlight colour. This tool is
+# create-only — it never edits or deletes existing loadouts.
+#
+# It is fully standalone: it writes the .conf and the fastfetch layout itself,
+# then reuses the existing `loadouts-wayland` / `loadouts` script (through its
+# public `--apply <wallpaper>` mode) to actually apply everything. The existing
+# scripts are not modified.
+#
+# The fastfetch layout is named after the image you pick, matching the
+# convention the picker already uses (image `cat.png` -> layout `cat`).
+#
+# GTK4 + libadwaita.
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+
+APP_ID = "org.atego.LoadoutsGui"
+
+HOME = Path.home()
+WALL_DIR = HOME / "Pictures" / "wallpaper"
+LOADOUTS_DIR = HOME / ".config" / "scripts" / "loadouts"
+FF_MEMO = LOADOUTS_DIR / ".ff_active"
+BANNERS_DIR = HOME / ".config" / "doom" / "banners"
+BANNERS_SUB = BANNERS_DIR / "loadouts"
+FF_DIR = HOME / ".config" / "fastfetch"
+FF_LIB = FF_DIR / "layouts"
+FF_IMAGES = FF_DIR / "images"
+SCRIPTS_DIR = HOME / ".config" / "scripts" / "images-photos-wallpapers"
+
+WALL_PATTERNS = ("*.jpg", "*.jpeg", "*.png", "*.webp")
+IMAGE_PATTERNS = ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.txt")
+BANNER_PATTERNS = ("*.xpm", "*.png", "*.jpg")
+
+# Logo block is filled in from the picked image; everything else matches the
+# module set the existing layouts use.
+LAYOUT_TEMPLATE = """{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "@TYPE@",
+    "source": "~/.config/fastfetch/images/@IMAGE@",@LOGOEXTRA@
+  },
+  "display": {
+    "separator": ": ",
+  },
+  "modules": [
+    "title",
+    "separator",
+    { "type": "os", "key": "OS" },
+    { "type": "host", "key": "Host", "format": "{name}" },
+    { "type": "wm", "key": "WM" },
+    { "type": "cpu", "key": "CPU" },
+    { "type": "gpu", "key": "GPU", "format": "{name}" },
+    { "type": "memory", "key": "Memory" },
+    {
+      "type": "disk",
+      "key": "Disk",
+      "format": "{size-used} / {size-total} ({size-percentage})",
+    },
+    "break",
+    {
+      "type": "colors",
+      "symbol": "block",
+      "block": {
+        "width": 3,
+        "range": [0, 15],
+      },
+    },
+  ],
+}
+"""
+
+CSS = """
+.thumb {
+  border-radius: 8px;
+  background: alpha(currentColor, 0.08);
+}
+.thumb-empty {
+  color: alpha(currentColor, 0.35);
+}
+"""
+
+
+# ── helpers ──────────────────────────────────────────────────────────────
+def app_script() -> Path:
+    """The loadout script to hand work off to (Wayland first)."""
+    name = "loadouts-wayland" if os.environ.get("XDG_SESSION_TYPE") == "wayland" else "loadouts"
+    p = SCRIPTS_DIR / name
+    return p if p.exists() else SCRIPTS_DIR / "loadouts"
+
+
+def run_lines(cmd: list[str]) -> list[str]:
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout
+    except Exception:
+        return []
+    return out.splitlines()
+
+
+def list_backends() -> list[str]:
+    items = ["wal"]
+    for ln in run_lines(["wal", "--backend"]):
+        m = re.match(r"\s*-\s*(\S+)\s*$", ln)
+        if m and m.group(1) not in items:
+            items.append(m.group(1))
+    return items
+
+
+def read_memo() -> str:
+    try:
+        return FF_MEMO.read_text().strip()
+    except Exception:
+        return ""
+
+
+def layout_source(path: Path) -> str:
+    try:
+        m = re.search(r'"source"\s*:\s*"([^"]*)"', path.read_text())
+    except Exception:
+        return ""
+    return m.group(1) if m else ""
+
+
+def layout_for_image(image_basename: str) -> str | None:
+    """Name of the layout whose logo is this image, if one already exists."""
+    memo = read_memo()
+    files = sorted(FF_LIB.glob("*.jsonc"))
+    cfg = FF_DIR / "config.jsonc"
+    if cfg.exists():
+        files.append(cfg)
+    for f in files:
+        src = layout_source(f)
+        if src and os.path.basename(src) == image_basename:
+            return memo if f.name == "config.jsonc" else f.stem
+    return None
+
+
+def layout_exists(name: str) -> bool:
+    if (FF_LIB / f"{name}.jsonc").exists():
+        return True
+    return name == read_memo() and (FF_DIR / "config.jsonc").exists()
+
+
+def write_layout(name: str, image: str) -> bool:
+    """Create layouts/<name>.jsonc for <image> if it is missing. Returns True
+    when a new file was written."""
+    if layout_exists(name):
+        return False
+    if image.lower().endswith(".txt"):
+        typ, extra = "file", '\n    "padding": { "top": 0, "right": 2 },'
+    else:
+        typ = "kitty"
+        extra = '\n    "width": 30,\n    "padding": { "top": 0, "right": 2 },'
+    body = (
+        LAYOUT_TEMPLATE.replace("@TYPE@", typ)
+        .replace("@IMAGE@", image)
+        .replace("@LOGOEXTRA@", extra)
+    )
+    FF_LIB.mkdir(parents=True, exist_ok=True)
+    (FF_LIB / f"{name}.jsonc").write_text(body)
+    return True
+
+
+def import_into(path: Path, dest_dir: Path) -> Path:
+    """Copy an external file into dest_dir (never clobbering) and return it."""
+    path = Path(path)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / path.name
+    try:
+        same = path.parent.resolve() == dest_dir.resolve()
+    except Exception:
+        same = False
+    if not same and not dest.exists():
+        shutil.copy2(path, dest)
+    return dest
+
+
+# ── window ────────────────────────────────────────────────────────────────
+class Creator(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app)
+        self.set_title("Loadout Creator")
+        self.set_default_size(560, 800)
+        self.set_size_request(380, 480)
+
+        self.wallpaper: Path | None = None
+        self.banner: Path | None = None
+        self.image: Path | None = None
+        self.ff_name: str = ""
+
+        header = Adw.HeaderBar()
+        self.spinner = Gtk.Spinner()
+        self.spinner.set_valign(Gtk.Align.CENTER)
+        header.pack_start(self.spinner)
+        self.create_btn = Gtk.Button(label="Create")
+        self.create_btn.add_css_class("suggested-action")
+        self.create_btn.connect("clicked", self.on_create)
+        header.pack_end(self.create_btn)
+
+        page = Adw.PreferencesPage()
+
+        g_name = Adw.PreferencesGroup(title="Name")
+        self.name_row = Adw.EntryRow(title="Loadout name")
+        self.name_row.set_show_apply_button(False)
+        self.name_row.add_suffix(self._dim_label(".conf"))
+        g_name.add(self.name_row)
+        page.add(g_name)
+
+        g_wall = Adw.PreferencesGroup(title="Wallpaper")
+        self.wall_pic = self._thumb()
+        self.wall_row = Adw.ActionRow(title="Image", subtitle="Choose a wallpaper…")
+        self.wall_row.set_activatable(True)
+        self.wall_row.add_prefix(self.wall_pic)
+        wall_btn = self._pick_button()
+        wall_btn.connect("clicked", self.on_pick_wallpaper)
+        self.wall_row.add_suffix(wall_btn)
+        self.wall_row.connect("activated", self.on_pick_wallpaper)
+        g_wall.add(self.wall_row)
+        self.backend_row = Adw.ComboRow(title="pywal backend")
+        self.backend_row.set_model(Gtk.StringList.new(["wal"]))
+        g_wall.add(self.backend_row)
+        page.add(g_wall)
+
+        g_ban = Adw.PreferencesGroup(title="Emacs banner")
+        self.ban_pic = self._thumb()
+        self.ban_row = Adw.ActionRow(title="Banner", subtitle="Choose an .xpm…")
+        self.ban_row.set_activatable(True)
+        self.ban_row.add_prefix(self.ban_pic)
+        ban_btn = self._pick_button()
+        ban_btn.connect("clicked", self.on_pick_banner)
+        self.ban_row.add_suffix(ban_btn)
+        self.ban_row.connect("activated", self.on_pick_banner)
+        g_ban.add(self.ban_row)
+        page.add(g_ban)
+
+        g_ff = Adw.PreferencesGroup(
+            title="Fastfetch",
+            description="The config is named after the image (cat.png → cat).",
+        )
+        self.ff_pic = self._thumb()
+        self.ff_row = Adw.ActionRow(title="Logo image", subtitle="Choose an image…")
+        self.ff_row.set_activatable(True)
+        self.ff_row.add_prefix(self.ff_pic)
+        ff_btn = self._pick_button()
+        ff_btn.connect("clicked", self.on_pick_image)
+        self.ff_row.add_suffix(ff_btn)
+        self.ff_row.connect("activated", self.on_pick_image)
+        g_ff.add(self.ff_row)
+        page.add(g_ff)
+
+        g_kb = Adw.PreferencesGroup(title="Keyboard backlight")
+        self.kb_auto = Adw.SwitchRow(title="Follow wallpaper palette", active=True)
+        self.kb_auto.connect("notify::active", self._update_kb_sensitivity)
+        g_kb.add(self.kb_auto)
+        self.kb_row = Adw.ActionRow(title="Colour")
+        color_dialog = Gtk.ColorDialog()
+        color_dialog.set_with_alpha(False)
+        self.kb_color = Gtk.ColorDialogButton(dialog=color_dialog)
+        self.kb_color.set_valign(Gtk.Align.CENTER)
+        self.kb_color.set_rgba(Gdk.RGBA(red=0.20, green=0.20, blue=0.20, alpha=1.0))
+        self.kb_row.add_suffix(self.kb_color)
+        g_kb.add(self.kb_row)
+        page.add(g_kb)
+
+        g_apply = Adw.PreferencesGroup()
+        self.apply_row = Adw.SwitchRow(
+            title="Apply after creating",
+            subtitle="Set the wallpaper, banner and fastfetch now",
+            active=True,
+        )
+        g_apply.add(self.apply_row)
+        page.add(g_apply)
+
+        self.toast_overlay = Adw.ToastOverlay()
+        self.toast_overlay.set_child(page)
+
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(self.toast_overlay)
+        self.set_content(toolbar)
+
+        self._update_kb_sensitivity()
+        self._load_backends_async()
+
+    # small widget factories -------------------------------------------------
+    @staticmethod
+    def _thumb() -> Gtk.Picture:
+        pic = Gtk.Picture()
+        pic.set_size_request(56, 56)
+        pic.set_content_fit(Gtk.ContentFit.CONTAIN)
+        pic.add_css_class("thumb")
+        return pic
+
+    @staticmethod
+    def _pick_button() -> Gtk.Button:
+        btn = Gtk.Button(icon_name="folder-open-symbolic")
+        btn.set_valign(Gtk.Align.CENTER)
+        btn.add_css_class("flat")
+        btn.set_tooltip_text("Choose…")
+        return btn
+
+    @staticmethod
+    def _dim_label(text: str) -> Gtk.Label:
+        lbl = Gtk.Label(label=text)
+        lbl.add_css_class("dim-label")
+        return lbl
+
+    def _set_thumb(self, pic: Gtk.Picture, path: Path):
+        try:
+            pic.set_filename(str(path))
+        except Exception:
+            pass
+
+    # file choosers ----------------------------------------------------------
+    def _choose(self, title, start, patterns, on_pick):
+        dialog = Gtk.FileDialog()
+        dialog.set_title(title)
+        dialog.set_modal(True)
+        filt = Gtk.FileFilter()
+        filt.set_name("Files")
+        for p in patterns:
+            filt.add_pattern(p)
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(filt)
+        dialog.set_filters(store)
+        if start and Path(start).is_dir():
+            dialog.set_initial_folder(Gio.File.new_for_path(str(start)))
+
+        def done(dlg, res):
+            try:
+                f = dlg.open_finish(res)
+            except GLib.Error:
+                return
+            if f and f.get_path():
+                on_pick(Path(f.get_path()))
+
+        dialog.open(self, None, done)
+
+    def on_pick_wallpaper(self, *_):
+        self._choose("Choose wallpaper", WALL_DIR, WALL_PATTERNS, self._set_wallpaper)
+
+    def _set_wallpaper(self, path: Path):
+        self.wallpaper = path
+        self.wall_row.set_subtitle(path.name)
+        self._set_thumb(self.wall_pic, path)
+
+    def on_pick_banner(self, *_):
+        self._choose("Choose Emacs banner", BANNERS_DIR, BANNER_PATTERNS, self._set_banner)
+
+    def _set_banner(self, path: Path):
+        managed = {BANNERS_DIR.resolve(), BANNERS_SUB.resolve()}
+        try:
+            inside = path.parent.resolve() in managed
+        except Exception:
+            inside = False
+        self.banner = path if inside else import_into(path, BANNERS_SUB)
+        self.ban_row.set_subtitle(self.banner.name)
+        self._set_thumb(self.ban_pic, self.banner)
+
+    def on_pick_image(self, *_):
+        self._choose("Choose fastfetch logo", FF_IMAGES, IMAGE_PATTERNS, self._set_image)
+
+    def _set_image(self, path: Path):
+        self.image = import_into(path, FF_IMAGES)
+        self.ff_name = layout_for_image(self.image.name) or self.image.stem
+        state = "existing" if layout_exists(self.ff_name) else "will create"
+        self.ff_row.set_subtitle(f"config: {self.ff_name}  ·  {state}")
+        self._set_thumb(self.ff_pic, self.image)
+
+    # backend list (async so the window is instant) --------------------------
+    def _load_backends_async(self):
+        def work():
+            GLib.idle_add(self._fill_backends, list_backends())
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _fill_backends(self, backs):
+        self.backend_row.set_model(Gtk.StringList.new(backs))
+        idx = backs.index("colorthief") if "colorthief" in backs else 0
+        self.backend_row.set_selected(idx)
+        return False
+
+    def _update_kb_sensitivity(self, *_):
+        self.kb_row.set_sensitive(not self.kb_auto.get_active())
+
+    # create -----------------------------------------------------------------
+    def on_create(self, *_):
+        name = self.name_row.get_text().strip().replace("/", "_")
+        if not name:
+            return self._toast("Give the loadout a name")
+        if self.wallpaper is None or not self.wallpaper.is_file():
+            return self._toast("Choose a wallpaper")
+        if self.banner is None:
+            return self._toast("Choose an Emacs banner")
+        if self.image is None:
+            return self._toast("Choose a fastfetch image")
+        conf = LOADOUTS_DIR / f"{name}.conf"
+        if conf.exists():
+            return self._toast(f"“{name}” already exists")
+
+        backend = self._selected_backend()
+        kb = "" if self.kb_auto.get_active() else self._hex(self.kb_color.get_rgba())
+
+        created_layout = write_layout(self.ff_name, self.image.name)
+
+        LOADOUTS_DIR.mkdir(parents=True, exist_ok=True)
+        conf.write_text(
+            "\n".join(
+                [
+                    "source=wallpaper",
+                    f"wallpaper={self.wallpaper}",
+                    f"backend={backend}",
+                    f"banner={self.banner.name}",
+                    f"ff={self.ff_name}",
+                    f"kb={kb}",
+                ]
+            )
+            + "\n"
+        )
+
+        if self.apply_row.get_active():
+            self._apply_async(name, str(self.wallpaper), created_layout)
+        else:
+            note = " + fastfetch layout" if created_layout else ""
+            self._toast(f"Created “{name}”{note}")
+
+    def _apply_async(self, name, wallpaper, created_layout):
+        self._busy(True)
+
+        def work():
+            try:
+                p = subprocess.run(
+                    [str(app_script()), "--apply", wallpaper],
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                )
+                rc, err = p.returncode, (p.stderr or "").strip()
+            except Exception as exc:  # noqa: BLE001
+                rc, err = 1, str(exc)
+            GLib.idle_add(self._after_apply, name, rc, err, created_layout)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _after_apply(self, name, rc, err, created_layout):
+        self._busy(False)
+        note = " + fastfetch layout" if created_layout else ""
+        if rc == 0:
+            self._toast(f"Created and applied “{name}”")
+        else:
+            self._toast(f"Created “{name}”{note} — apply failed: {err[:70]}")
+        return False
+
+    def _busy(self, on: bool):
+        self.create_btn.set_sensitive(not on)
+        if on:
+            self.spinner.start()
+        else:
+            self.spinner.stop()
+
+    def _selected_backend(self) -> str:
+        idx = self.backend_row.get_selected()
+        model = self.backend_row.get_model()
+        if model is None or idx == Gtk.INVALID_LIST_POSITION:
+            return "wal"
+        return model.get_string(idx) or "wal"
+
+    @staticmethod
+    def _hex(rgba) -> str:
+        return "#%02x%02x%02x" % (
+            round(rgba.red * 255),
+            round(rgba.green * 255),
+            round(rgba.blue * 255),
+        )
+
+    def _toast(self, msg: str):
+        self.toast_overlay.add_toast(Adw.Toast(title=msg, timeout=3))
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.connect("activate", self.on_activate)
+
+    def on_activate(self, _app):
+        try:
+            provider = Gtk.CssProvider()
+            provider.load_from_string(CSS)
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(),
+                provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+        except Exception:
+            pass
+        self.window = Creator(self)
+        self.window.present()
+
+
+def main() -> int:
+    return App().run(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
