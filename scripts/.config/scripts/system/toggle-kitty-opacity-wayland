@@ -11,7 +11,7 @@ STATE="/tmp/transparency-state"
 PERSISTENT="$HOME/.cache/transparency-state"
 LAST="$HOME/.cache/transparency-last"
 RULE_FILE="$HOME/.config/umbriel/opacity.toml"
-APPS=(kitty neovim yazi)
+APPS=(kitty neovim yazi helium)
 
 mkdir -p "$HOME/.cache" "$(dirname "$RULE_FILE")"
 
