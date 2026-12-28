@@ -1,6 +1,0 @@
-#!/bin/dash
-
-# dwmblocks status for screen recording
-# Shows black dot when recording, empty otherwise (respects separators)
-
-$HOME/.config/scripts/audio-video/screenrecord status

@@ -1,2 +1,0 @@
-#!/bin/dash
-LC_TIME=en_US.UTF-8 date "+%A, %B %e  %H:%M"
