@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>λDeny</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <span class="mark">λ</span>
+      <h1>Deny</h1>
+      <label class="switch" title="Turn λDeny on or off everywhere">
+        <input type="checkbox" id="enabled" />
+        <span class="track"><span class="knob"></span></span>
+      </label>
+    </header>
+
+    <main>
+      <section class="card">
+        <div class="label">Cookie banners</div>
+        <div class="segmented" id="cookie-group">
+          <button type="button" data-mode="reject">Reject</button>
+          <button type="button" data-mode="accept">Accept</button>
+          <button type="button" data-mode="hide">Hide</button>
+          <button type="button" data-mode="off">Off</button>
+        </div>
+        <p class="hint" id="cookie-hint"></p>
+      </section>
+
+      <section class="card">
+        <div class="label">Prompts</div>
+        <label class="row" for="notifications">
+          <span>Block notification prompts</span>
+          <input type="checkbox" class="toggle" id="notifications" />
+        </label>
+        <label class="row" for="unlock">
+          <span>Unlock the page after a banner</span>
+          <input type="checkbox" class="toggle" id="unlock" />
+        </label>
+      </section>
+
+      <section class="card">
+        <div class="label">On <span class="host" id="host">this site</span></div>
+        <div class="segmented" id="site-group">
+          <button type="button" data-site="default">Default</button>
+          <button type="button" data-site="on">On</button>
+          <button type="button" data-site="off">Off</button>
+        </div>
+        <label class="row" for="debug">
+          <span>Log detection to console</span>
+          <input type="checkbox" class="toggle" id="debug" />
+        </label>
+      </section>
+    </main>
+
+    <footer id="status">—</footer>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

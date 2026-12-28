@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "λVim",
+  "version": "1.0.1",
+  "description": "Vim-style keyboard scrolling: j/k to move, h/l sideways, d/u half a page, gg/G to the ends. Arrow keys keep working as they always did.",
+
+  "minimum_chrome_version": "111",
+
+  "permissions": [
+    "storage",
+    "activeTab"
+  ],
+
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "λVim",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "all_frames": false,
+      "run_at": "document_start"
+    }
+  ],
+
+  "web_accessible_resources": [
+    {
+      "resources": ["noctalia-theme.conf"],
+      "matches": ["<all_urls>"]
+    }
+  ],
+
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
