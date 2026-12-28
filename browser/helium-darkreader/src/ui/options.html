@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <title>λDark — settings</title>
+    <link rel="stylesheet" href="options.css">
+</head>
+
+<body>
+    <main>
+        <header>
+            <h1>λDark</h1>
+            <p class="sub">
+                Dark Reader-style darkening for Helium, driven by Noctalia's light/dark theme.
+            </p>
+        </header>
+
+        <section>
+            <h2>Noctalia</h2>
+
+            <div class="status">
+                <div class="swatches" id="swatches"></div>
+                <div>
+                    <div class="status-line" id="status-mode">—</div>
+                    <div class="status-line muted" id="status-colours">—</div>
+                </div>
+                <button type="button" class="ghost" id="refresh-theme">Re-read</button>
+            </div>
+
+            <p class="note">
+                The mode and palette come from
+                <code>~/.local/state/noctalia/browser-theme.conf</code>, which
+                <code>~/.config/scripts/system/noctalia-browser-theme</code> rewrites on every
+                <code>theme_mode_changed</code> and <code>colors_changed</code> hook. That file is
+                symlinked into this extension as <code>noctalia-theme.conf</code>.
+            </p>
+            <p class="note" id="theme-warning"></p>
+            <p class="note" id="theme-status"></p>
+        </section>
+
+        <section>
+            <h2>Behaviour</h2>
+
+            <label class="row">
+                <span>
+                    <strong>Darken pages</strong>
+                    <em>Master switch.</em>
+                </span>
+                <input type="checkbox" id="enabled" class="switch">
+            </label>
+
+            <label class="row">
+                <span>
+                    <strong>Follow Noctalia</strong>
+                    <em>Only darken while the desktop is in dark mode. Turn this off to keep pages dark even on a light desktop.</em>
+                </span>
+                <input type="checkbox" id="followNoctalia" class="switch">
+            </label>
+
+            <label class="row">
+                <span>
+                    <strong>Report the mode to page scripts</strong>
+                    <em>
+                        Make <code>matchMedia('(prefers-color-scheme: dark)')</code> follow the
+                        Noctalia mode, so a site that switches its own theme from JavaScript uses
+                        it instead of being recoloured.
+                    </em>
+                    <em>
+                        A limitation worth knowing: this reaches JavaScript only. A site that
+                        switches theme purely from a CSS
+                        <code>@media (prefers-color-scheme: dark)</code> block cannot be steered
+                        from an extension, so it follows the browser's own preference — and if that
+                        leaves it light, the engine darkens it the ordinary way.
+                    </em>
+                </span>
+                <input type="checkbox" id="spoofColorScheme" class="switch">
+            </label>
+        </section>
+
+        <section>
+            <h2>Theme engine</h2>
+
+            <div class="modes">
+                <label class="mode">
+                    <input type="radio" name="mode" value="dynamic">
+                    <span>
+                        <strong>Dynamic</strong>
+                        <em>
+                            Walks the DOM and overrides the colours each element actually resolves
+                            to, then keeps watching for changes. Reads and writes are batched, so a
+                            page costs one style recalculation per batch. Blind to <code>:hover</code>
+                            and <code>::before</code> rules.
+                        </em>
+                    </span>
+                </label>
+
+                <label class="mode">
+                    <input type="radio" name="mode" value="static">
+                    <span>
+                        <strong>Static</strong>
+                        <em>
+                            Rewrites the page's own stylesheets into a dark stylesheet adopted after
+                            them, so <code>:hover</code>, <code>::focus</code> and pseudo-elements come
+                            along. Cross-origin stylesheets are fetched through the service worker.
+                            Heavier on load, and inline styles are untouched.
+                        </em>
+                    </span>
+                </label>
+
+                <label class="mode">
+                    <input type="radio" name="mode" value="filter">
+                    <span>
+                        <strong>Filter</strong>
+                        <em>
+                            One <code>invert(1) hue-rotate(180deg)</code> on the whole page, with
+                            media inverted back. Effectively free, crudest colours. Pages that are
+                            already dark are left alone.
+                        </em>
+                    </span>
+                </label>
+            </div>
+        </section>
+
+        <section>
+            <h2>Adjustments</h2>
+
+            <label class="slider">
+                <span>Brightness</span>
+                <input type="range" id="brightness" min="50" max="150" step="1">
+                <output id="brightness-out">100%</output>
+            </label>
+
+            <label class="slider">
+                <span>Contrast</span>
+                <input type="range" id="contrast" min="50" max="150" step="1">
+                <output id="contrast-out">100%</output>
+            </label>
+
+            <label class="slider">
+                <span>Sepia</span>
+                <input type="range" id="sepia" min="0" max="100" step="1">
+                <output id="sepia-out">0%</output>
+            </label>
+
+            <label class="slider">
+                <span>Grayscale</span>
+                <input type="range" id="grayscale" min="0" max="100" step="1">
+                <output id="grayscale-out">0%</output>
+            </label>
+
+            <label class="slider">
+                <span>Dim images</span>
+                <input type="range" id="dimImages" min="0" max="100" step="1">
+                <output id="dimImages-out">0%</output>
+            </label>
+
+            <p class="note">
+                Brightness, contrast, sepia and grayscale are one filter on <code>&lt;html&gt;</code>.
+                All five stay out of the way while they are at their defaults, so the default
+                configuration costs nothing.
+            </p>
+        </section>
+
+        <section>
+            <h2>Per-site overrides</h2>
+
+            <p class="note">
+                An entry for <code>example.com</code> also applies to <code>docs.example.com</code>.
+                Exact matches win.
+            </p>
+
+            <table id="sites">
+                <thead>
+                    <tr>
+                        <th>Site</th>
+                        <th>Enabled</th>
+                        <th>Engine</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+
+            <form id="add-site">
+                <input type="text" id="add-host" placeholder="example.com" autocomplete="off" spellcheck="false">
+                <select id="add-enabled">
+                    <option value="">default</option>
+                    <option value="true">on</option>
+                    <option value="false">off</option>
+                </select>
+                <select id="add-mode">
+                    <option value="">default engine</option>
+                    <option value="dynamic">dynamic</option>
+                    <option value="static">static</option>
+                    <option value="filter">filter</option>
+                </select>
+                <button type="submit">Add</button>
+            </form>
+        </section>
+
+        <section>
+            <h2>Maintenance</h2>
+
+            <div class="buttons">
+                <button type="button" class="ghost" id="export">Export settings</button>
+                <button type="button" class="ghost" id="import">Import settings</button>
+                <button type="button" class="ghost danger" id="reset">Reset everything</button>
+            </div>
+
+            <textarea id="io" spellcheck="false" placeholder="Exported settings appear here, or paste some in and press Import."></textarea>
+            <p class="note" id="io-status"></p>
+        </section>
+    </main>
+
+    <script src="../color.js"></script>
+    <script src="../settings.js"></script>
+    <script src="../noctalia.js"></script>
+    <script src="options.js"></script>
+</body>
+
+</html>

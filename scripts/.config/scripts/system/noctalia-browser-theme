@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# noctalia-browser-theme — publish Noctalia's current theme for browser extensions.
+#
+# helium-darkreader (λDark) cannot run shell commands, so it reads this file
+# through a symlink inside its own directory instead:
+#
+#   ~/.local/state/noctalia/browser-theme.conf
+#     → dotfiles/browser/helium-darkreader/noctalia-theme.conf
+#
+# which makes it reachable over chrome-extension:// through
+# web_accessible_resources. The extension polls it every couple of seconds in
+# the top frame only, so a mode flip lands within ~2s and costs one local file
+# read.
+#
+# Runs from three hooks (see ~/.config/noctalia/config.toml):
+#
+#   theme_mode_changed — light/dark flip
+#   colors_changed     — wallpaper palette resolved
+#   started            — session start, so the file always exists
+#
+# ─────────────────────────────────────────────────────────────────────────
+# Why the palette comes from the palette file and not from kitty's bar.conf
+# ─────────────────────────────────────────────────────────────────────────
+# bar.conf *is* the rendered truth, but it is re-rendered a moment AFTER
+# theme_mode_changed fires — and that hook can fire more than once per toggle,
+# with the last firing still landing before the template is rewritten. Reading
+# bar.conf there catches the previous mode's palette, and the file ends up
+# saying "mode dark" next to a light surface.
+#
+# That is not a cosmetic problem. The extension darkens pages onto
+# `background` and lightens text onto the same value, so a dark mode paired
+# with a light surface paints light text on a near-white page. Unreadable.
+#
+# The active palette file is keyed by mode and is written before the templates
+# run, so it has no such race. bar.conf stays as the fallback for palette
+# sources that have no readable file (builtin, wallpaper), and is given a
+# short grace period to catch up before being trusted.
+#
+# Whatever the source, the last step re-derives the mode from the surface
+# colour, so a mode and a palette that disagree cannot be written at all.
+
+set -u
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/noctalia"
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+out="$state_dir/browser-theme.conf"
+bar="$config_dir/kitty/themes/bar.conf"
+
+# How long to wait for bar.conf to catch up with the mode, in 100ms steps.
+GRACE_STEPS=15
+
+# ── mode ─────────────────────────────────────────────────────────────────
+# theme-mode-get reports the *resolved* mode, so `auto` and shell_mode are
+# already folded in.
+mode="$(noctalia msg theme-mode-get 2>/dev/null | tr -d '[:space:]')"
+case "$mode" in
+light | dark) ;;
+*) mode="" ;;
+esac
+
+# ── kitty bar.conf: the surface the desktop is actually painting ─────────
+conf_colour() {
+    [ -r "$bar" ] || return 0
+    sed -n "s/^[[:space:]]*$1[[:space:]]\+\(#[0-9a-fA-F]\{6\}\).*/\1/p" "$bar" | head -n1
+}
+
+# "#rrggbb" → 0..255, ITU-R BT.601 weights.
+luminance() {
+    local hex="${1#\#}"
+    local r=$((16#${hex:0:2})) g=$((16#${hex:2:2})) b=$((16#${hex:4:2}))
+    echo $(((2126 * r + 7152 * g + 722 * b) / 10000))
+}
+
+read_bar() {
+    background="$(conf_colour background)"
+    foreground="$(conf_colour foreground)"
+    container="$(conf_colour inactive_border_color)"
+    accent="$(conf_colour url_color)"
+}
+
+# Which mode a surface colour belongs to. Empty when there is no colour yet.
+surface_mode() {
+    [ -n "${background:-}" ] || return 0
+    if [ "$(luminance "$background")" -gt 127 ]; then echo light; else echo dark; fi
+}
+
+# ── the active palette file ──────────────────────────────────────────────
+palette_file() {
+    local source name
+
+    source="$(noctalia msg config-get theme.source 2>/dev/null | tr -d "'\"[:space:]")"
+
+    case "$source" in
+    custom)
+        name="$(noctalia msg config-get theme.custom_palette 2>/dev/null | tr -d "'\"[:space:]")"
+        [ -n "$name" ] && printf '%s/noctalia/palettes/%s.json\n' "$config_dir" "$name"
+        ;;
+    community)
+        name="$(noctalia msg config-get theme.community_palette 2>/dev/null | tr -d "'\"[:space:]")"
+        [ -n "$name" ] && printf '%s/noctalia/community-palettes/%s.json\n' "$state_dir" "$name"
+        ;;
+    esac
+
+    return 0
+}
+
+palette_colour() { # file section key
+    command -v jq >/dev/null 2>&1 || return 0
+    jq -r --arg section "$2" --arg key "$3" '.[$section][$key] // empty' "$1" 2>/dev/null
+}
+
+# ── palette, from the best available source ──────────────────────────────
+background=""
+foreground=""
+container=""
+accent=""
+
+palette="$(palette_file)"
+if [ -n "$palette" ] && [ -r "$palette" ] && [ -n "$mode" ]; then
+    background="$(palette_colour "$palette" "$mode" surface)"
+    foreground="$(palette_colour "$palette" "$mode" on_surface)"
+    container="$(palette_colour "$palette" "$mode" surface_container)"
+    accent="$(palette_colour "$palette" "$mode" primary)"
+fi
+
+if [ -z "$background" ] || [ -z "$foreground" ]; then
+    # No readable palette file. Fall back to the rendered bar theme, waiting
+    # for it to catch up with the mode if the template has not been rewritten
+    # yet.
+    read_bar
+
+    if [ -n "$mode" ] && [ -n "$background" ]; then
+        attempts=0
+        while [ "$(surface_mode)" != "$mode" ] && [ "$attempts" -lt "$GRACE_STEPS" ]; do
+            sleep 0.1
+            attempts=$((attempts + 1))
+            read_bar
+            [ -n "$background" ] || break
+        done
+    fi
+fi
+
+# ── nothing at all available ─────────────────────────────────────────────
+if [ -z "$background" ] || [ -z "$foreground" ]; then
+    background="#212425"
+    foreground="#c7c8c8"
+    container="#303334"
+    accent="#bec0b2"
+fi
+
+[ -n "$container" ] || container="$background"
+[ -n "$accent" ] || accent="$foreground"
+
+# ── consistency assertion ────────────────────────────────────────────────
+# The surface colour is what pages get darkened onto, so it has the final say
+# on readability. In practice this is a no-op — the palette file's dark
+# section is dark and its light section is light — but it makes a mode that
+# disagrees with its own palette impossible to write.
+rendered="$(surface_mode)"
+[ -n "$rendered" ] && mode="$rendered"
+[ -n "$mode" ] || mode="dark"
+
+# ── publish ──────────────────────────────────────────────────────────────
+mkdir -p "$state_dir"
+
+tmp="$(mktemp "$state_dir/.browser-theme.XXXXXX")" || exit 1
+
+cat >"$tmp" <<EOF
+# Noctalia theme for browser extensions — generated by
+# ~/.config/scripts/system/noctalia-browser-theme. Do not edit by hand;
+# it is rewritten on every theme-mode and palette change.
+mode               $mode
+background         $background
+foreground         $foreground
+surface_container  $container
+accent             $accent
+EOF
+
+# Only replace the file when something actually changed, so nothing
+# downstream has to care about the timestamp.
+if [ -r "$out" ] && cmp -s "$tmp" "$out"; then
+    rm -f "$tmp"
+    exit 0
+fi
+
+mv -f "$tmp" "$out"
+exit 0

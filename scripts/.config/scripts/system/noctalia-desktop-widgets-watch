@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# noctalia-desktop-widgets-watch — atego
+# ─────────────────────────────────────────────
+# Keeps the per-monitor desktop-widget mirror in sync with the live output set.
+#
+# noctalia-desktop-widgets-per-monitor only runs once (Noctalia `started` hook),
+# so a monitor plugged in — or renamed — after login keeps stale or missing
+# mirror widgets. This watcher subscribes to Umbriel's `outputs` IPC event
+# family and re-runs that script (`--reload`) whenever the connected outputs,
+# their enablement, logical size, or scale change.
+#
+# It is idempotent and safe to run alongside the one-shot hook: the initial
+# snapshot is only recorded as a baseline (the `started` hook already applied
+# it), and only later changes trigger a regeneration.
+#
+# Started detached from the Noctalia `started` hook; see
+# ~/.config/noctalia/config.toml. Logs to
+# ~/.local/state/noctalia/desktop-widgets-watch.log.
+# ─────────────────────────────────────────────
+import fcntl
+import json
+import os
+import select
+import socket
+import subprocess
+import sys
+import time
+
+LOCK = os.path.join(
+    os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
+    "noctalia",
+    "desktop-widgets-watch.lock",
+)
+SOCK = os.environ.get("UMBRIEL_SOCKET") or os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"),
+    f"umbriel-{os.environ.get('WAYLAND_DISPLAY', 'wayland-0')}.sock",
+)
+APPLY = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "noctalia-desktop-widgets-per-monitor",
+)
+# Wait this long after the last output event before regenerating, so a burst
+# (output appears, then mode/enable settles) results in a single apply.
+DEBOUNCE = 2.0
+
+
+def log(msg: str) -> None:
+    print(f"[desktop-widgets-watch] {msg}", file=sys.stderr, flush=True)
+
+
+def signature(payload):
+    """Signature of the outputs that affect widget mirroring."""
+    outs = []
+    for o in payload or []:
+        size = o.get("logical_size") or {}
+        outs.append(
+            (
+                o.get("name"),
+                bool(o.get("enabled")),
+                size.get("width"),
+                size.get("height"),
+                o.get("scale"),
+            )
+        )
+    return tuple(sorted(outs))
+
+
+def apply() -> None:
+    try:
+        r = subprocess.run([APPLY, "--reload"], capture_output=True, text=True, timeout=60)
+        for line in (r.stdout or "").strip().splitlines():
+            log(line)
+        if r.returncode != 0:
+            log(f"apply failed ({r.returncode}): {(r.stderr or '').strip()}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"apply error: {exc}")
+
+
+def connect():
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.connect(SOCK)
+    s.sendall(b'{"cmd":"subscribe","events":["outputs"]}\n')
+    return s
+
+
+def main() -> None:
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    lock_fh = open(LOCK, "w")
+    try:
+        fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log("another watcher already holds the lock — exiting")
+        return
+
+    log(f"watching {SOCK}")
+    while True:
+        try:
+            sock = connect()
+        except Exception as exc:  # noqa: BLE001
+            log(f"connect failed: {exc}; retrying in 3s")
+            time.sleep(3)
+            continue
+
+        buf = b""
+        baseline = None
+        pending = None
+        try:
+            while True:
+                timeout = DEBOUNCE if pending is not None else None
+                ready, _, _ = select.select([sock], [], [], timeout)
+                if not ready:
+                    # Quiet after a change: regenerate once.
+                    if pending is not None and pending != baseline:
+                        log("output change detected — regenerating widgets")
+                        baseline = pending
+                        apply()
+                    pending = None
+                    continue
+
+                chunk = sock.recv(65536)
+                if not chunk:
+                    raise ConnectionError("socket closed")
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    if not line.strip():
+                        continue
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    sig = signature(msg.get("data"))
+                    if baseline is None:
+                        baseline = sig
+                        log("initial snapshot recorded")
+                    elif sig != baseline:
+                        pending = sig
+        except Exception as exc:  # noqa: BLE001
+            log(f"stream error: {exc}; reconnecting in 2s")
+            time.sleep(2)
+        finally:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    main()

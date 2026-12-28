@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <title>λDark</title>
+    <link rel="stylesheet" href="popup.css">
+</head>
+
+<body>
+    <header>
+        <h1>λDark</h1>
+        <span class="pill" id="noctalia-mode">noctalia: —</span>
+    </header>
+
+    <section class="card">
+        <label class="row">
+            <span>Darken pages</span>
+            <input type="checkbox" id="enabled" class="switch">
+        </label>
+
+        <label class="row">
+            <span>Follow Noctalia</span>
+            <input type="checkbox" id="followNoctalia" class="switch">
+        </label>
+
+        <label class="row">
+            <span>Report the mode to page scripts</span>
+            <input type="checkbox" id="spoofColorScheme" class="switch">
+        </label>
+
+        <p class="hint" id="theme-line">—</p>
+    </section>
+
+    <section class="card">
+        <div class="label">Theme</div>
+        <div class="segmented" id="mode-group">
+            <button type="button" data-mode="dynamic">Dynamic</button>
+            <button type="button" data-mode="static">Static</button>
+            <button type="button" data-mode="filter">Filter</button>
+        </div>
+        <p class="hint" id="mode-hint"></p>
+    </section>
+
+    <section class="card">
+        <div class="label">Adjustments</div>
+
+        <label class="slider">
+            <span>Brightness</span>
+            <input type="range" id="brightness" min="50" max="150" step="1">
+            <output id="brightness-out">100%</output>
+        </label>
+
+        <label class="slider">
+            <span>Contrast</span>
+            <input type="range" id="contrast" min="50" max="150" step="1">
+            <output id="contrast-out">100%</output>
+        </label>
+
+        <label class="slider">
+            <span>Sepia</span>
+            <input type="range" id="sepia" min="0" max="100" step="1">
+            <output id="sepia-out">0%</output>
+        </label>
+
+        <label class="slider">
+            <span>Grayscale</span>
+            <input type="range" id="grayscale" min="0" max="100" step="1">
+            <output id="grayscale-out">0%</output>
+        </label>
+
+        <label class="slider">
+            <span>Dim images</span>
+            <input type="range" id="dimImages" min="0" max="100" step="1">
+            <output id="dimImages-out">0%</output>
+        </label>
+
+        <button type="button" class="ghost" id="reset-adjustments">Reset adjustments</button>
+    </section>
+
+    <section class="card">
+        <div class="label">This site <span class="host" id="site-host"></span></div>
+        <div class="segmented" id="site-group">
+            <button type="button" data-site="default">Global</button>
+            <button type="button" data-site="on">On</button>
+            <button type="button" data-site="off">Off</button>
+        </div>
+        <p class="hint" id="site-hint">—</p>
+    </section>
+
+    <footer>
+        <button type="button" class="ghost" id="open-options">All settings</button>
+    </footer>
+
+    <script src="../color.js"></script>
+    <script src="../settings.js"></script>
+    <script src="../noctalia.js"></script>
+    <script src="popup.js"></script>
+</body>
+
+</html>
