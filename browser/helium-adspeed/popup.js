@@ -2,7 +2,17 @@
  * λAdSpeed — popup
  * ------------------------------------------------------------------------ */
 
-const DEFAULTS = { enabled: true, rate: 16, mute: true, skip: true, jump: false, sites: {}, debug: false };
+const DEFAULTS = {
+  enabled: true,
+  rate: 16,
+  mute: true,
+  skip: true,
+  jump: false,
+  timers: true,
+  dismiss: true,
+  sites: {},
+  debug: false,
+};
 
 const $ = (id) => document.getElementById(id);
 
@@ -21,6 +31,8 @@ function render() {
   $("rate").value = cfg.jump === true ? "instant" : String(Math.min(16, Math.max(2, Number(cfg.rate) || 16)));
   $("mute").checked = cfg.mute !== false;
   $("skip").checked = cfg.skip !== false;
+  $("timers").checked = cfg.timers !== false;
+  $("dismiss").checked = cfg.dismiss !== false;
   $("debug").checked = cfg.debug === true;
   $("siteoff").checked = !!host && cfg.sites[host] === false;
   $("host").textContent = host || "this site";
@@ -46,6 +58,8 @@ function wire() {
   });
   $("mute").addEventListener("change", () => save({ mute: $("mute").checked }));
   $("skip").addEventListener("change", () => save({ skip: $("skip").checked }));
+  $("timers").addEventListener("change", () => save({ timers: $("timers").checked }));
+  $("dismiss").addEventListener("change", () => save({ dismiss: $("dismiss").checked }));
   $("debug").addEventListener("change", () => save({ debug: $("debug").checked }));
 
   $("siteoff").addEventListener("change", () => {

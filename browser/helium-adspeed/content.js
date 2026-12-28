@@ -19,7 +19,17 @@
 
   /* ---------------------------------------------------------------- config */
 
-  const DEFAULTS = { enabled: true, rate: 16, mute: true, skip: true, jump: false, sites: {}, debug: false };
+  const DEFAULTS = {
+    enabled: true,
+    rate: 16,
+    mute: true,
+    skip: true,
+    jump: false,
+    timers: true,
+    dismiss: true,
+    sites: {},
+    debug: false,
+  };
   let cfg = { ...DEFAULTS };
 
   const FAST_MS = 60; // poll rate while an ad is being sped up
@@ -72,6 +82,13 @@
 
   const SPOTIFY_AD_RE =
     /advertisement|sponsored|anuncio|publicit|werbung|reclame|pubblicit|広告|광고|广告|廣告|赞助|贊助/i;
+
+  /* NOVA (novahd.cc) pauses a midroll on an "AD-FREE NOVA" offer whose
+   * countdown is wall-clock driven. Its action row holds the subscribe link
+   * (an <a>) and one tonal <button> — "Keep watching with ads" — which resumes
+   * the film immediately. Matching the button, never the link, means the
+   * subscribe control can never be pressed by mistake. */
+  const OFFER_DECLINE = ".promo-break .promo-break-actions button.nv-btn--tonal";
 
   /* --------------------------------------------------- generic heuristics */
 
@@ -275,6 +292,29 @@
     }
   }
 
+  /* ------------------------------------------------- wall-clock ad timers */
+
+  /* Ask the MAIN-world clock.js to run the page's Date.now() at the ad speed.
+   * The event is re-sent on every tick (clock.js ignores a value it is already
+   * at), so a rate that is set before that script is listening still lands on
+   * the next tick instead of being lost. */
+  function setClock(mult) {
+    try {
+      window.dispatchEvent(new CustomEvent("λadspeed:clock", { detail: mult }));
+    } catch (_) {
+      /* no page world to talk to */
+    }
+  }
+
+  /* Press "Keep watching with ads" so a midroll's ad-free offer resumes the
+   * film at once instead of counting down. The subscribe control is a link, so
+   * the tonal button here is unambiguous. */
+  function dismissOffer() {
+    const el = document.querySelector(OFFER_DECLINE);
+    if (!el || el.disabled || !visible(el)) return false;
+    return clickOnce(el);
+  }
+
   /* ------------------------------------------------- apply / restore state */
 
   function onRateChange(event) {
@@ -391,7 +431,8 @@
   }
 
   function tick() {
-    const ads = disabledHere() ? new Map() : collectAds();
+    const off = disabledHere();
+    const ads = off ? new Map() : collectAds();
 
     for (const [el, reason] of ads) {
       speedUp(el);
@@ -415,6 +456,12 @@
       adActive = active;
       report();
     }
+
+    /* Wall-clock ad timers (skip waits, break countdowns) run on the page's
+     * own Date.now(); clock.js in the MAIN world makes it tick at ad speed
+     * while an ad is on screen and hands it back to real time afterwards. */
+    setClock(active && !off && cfg.timers ? rate() : 1);
+    if (!off && cfg.dismiss) dismissOffer();
 
     if (cfg.debug) debugLog(ads);
 
