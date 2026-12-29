@@ -23,7 +23,7 @@ paths). Read a script before reusing it.
 | `lazygit`             | `~/.config/lazygit`         | Git TUI |
 | `local-bin`           | `~/.local/bin`              | Standalone scripts: `opencode-askpass`, `loadouts-gui`, `autobright` |
 | `mpd`                 | `~/.config/mpd`             | Music Player Daemon |
-| `mpd-discord-rpc`     | `~/.config/mpd-discord-rpc` | Discord rich presence for MPD |
+| `mpd-discord-rpc`     | `~/.config/discord-rpc`     | Discord rich presence for MPD |
 | `mpd-remote`          | `~/.local/share/mpd-remote` | Web/PWA remote control for MPD |
 | `mprisence`           | `~/.config/mprisence`       | Discord rich presence for MPRIS players |
 | `nvim`                | `~/.config/nvim`            | Neovim (LazyVim-based) |

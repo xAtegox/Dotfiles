@@ -1,0 +1,16 @@
+id = 677226551607033903
+hosts = ["localhost:6600"]
+
+[format]
+details = "$album"
+state = "$artist - $title"
+timestamp = "both"
+large_image = "https://placehold.co/256x256/000000/000000.png"
+small_image = "https://placehold.co/256x256/000000/000000.png"
+large_text = ""
+small_text = ""
+display_type = "state"
+button1_text = ""
+button1_link = ""
+button2_text = ""
+button2_link = ""
