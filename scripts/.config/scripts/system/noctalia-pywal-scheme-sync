@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# noctalia-pywal-scheme-sync — atego
+# ─────────────────────────────────────────────
+# Keep wal in step with Noctalia's palette source.
+#
+#  * While the active source is a *Built-in* pywal scheme found on disk
+#    (~/.config/wal/colorschemes/{dark,light}/<name>.json), push it into wal so
+#    the wal-driven parts of the setup (kitty/st ANSI, dunst, dmenu, dwm/dwl,
+#    Xresources, the Emacs ANSI overlay) follow it, using the dark/ or light/
+#    file for the current mode.
+#
+#  * When you switch AWAY from a Built-in scheme, re-run the current wallpaper's
+#    loadout so wal goes back to the wallpaper's own palette instead of keeping
+#    the last scheme. (No-op for Wallpaper/Community/Custom sources when no
+#    scheme was previously pushed.)
+#
+# Hooked from ~/.config/noctalia/config.toml on colors_changed,
+# theme_mode_changed and started.
+# ─────────────────────────────────────────────
+set -u
+
+command -v noctalia >/dev/null 2>&1 || exit 0
+command -v wal >/dev/null 2>&1 || exit 0
+
+# Records the last thing this script pushed: "inactive" or "<mode>|<scheme>".
+# Runtime dir, so it resets each login (the scheme is pushed once at boot).
+stamp_file="${XDG_RUNTIME_DIR:-/tmp}/noctalia-pywal-scheme-sync.${UID:-0}"
+loadouts="$HOME/.config/scripts/images-photos-wallpapers/loadouts-wayland"
+prev="$(cat "$stamp_file" 2>/dev/null || true)"
+
+# ── active palette: "<source> <name>" ────────────────────────────────────
+line="$(noctalia msg color-scheme-get 2>/dev/null | tail -n1)"
+source_kind="${line%%[[:space:]]*}"
+name="${line#"$source_kind"}"
+name="${name#"${name%%[![:space:]]*}"}" # lstrip
+name="${name%"${name##*[![:space:]]}"}" # rstrip
+name="${name%\"}"
+name="${name#\"}"
+
+scheme=""
+mode="dark"
+if [ "$source_kind" = "builtin" ] && [ -n "$name" ]; then
+    mode="$(noctalia msg theme-mode-get 2>/dev/null | tr -d '[:space:]')"
+    case "$mode" in
+    dark | light) ;;
+    *) mode="dark" ;;
+    esac
+    other="light"
+    [ "$mode" = "light" ] && other="dark"
+    for d in "$mode" "$other"; do
+        f="${XDG_CONFIG_HOME:-$HOME/.config}/wal/colorschemes/$d/$name.json"
+        if [ -f "$f" ]; then
+            scheme="$f"
+            break
+        fi
+    done
+fi
+
+# ── Built-in disk scheme: (re)push into wal when it changes ──────────────
+if [ -n "$scheme" ]; then
+    stamp="$mode|$scheme"
+    if [ "$prev" = "$stamp" ]; then
+        exit 0 # already applied and nothing changed
+    fi
+    # -n keeps the current wallpaper, -q is quiet. wal rewrites ~/.cache/wal and
+    # runs its hooks, which reload kitty/dunst/st and refresh Xresources.
+    if wal --theme "$scheme" -n -q >/dev/null 2>&1; then
+        printf '%s\n' "$stamp" >"$stamp_file" 2>/dev/null || true
+    fi
+    exit 0
+fi
+
+# ── Otherwise: leaving a scheme. If we had pushed one, undo it. ──────────
+printf 'inactive\n' >"$stamp_file" 2>/dev/null || true
+case "$prev" in
+dark\|* | light\|*)
+    # We had overwritten wal with a built-in scheme; put the wallpaper's own
+    # palette back by re-running its loadout (wallpaper or theme). The loadout
+    # is silent and re-applies In recent-guard, so a fresh wallpaper switch is
+    # left alone.
+    wall="$(noctalia msg wallpaper-get 2>/dev/null | tail -n1)"
+    if [ -n "$wall" ] && [ -f "$wall" ] && [ -x "$loadouts" ]; then
+        LOADOUT_SILENT=1 "$loadouts" --apply "$wall" >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
+exit 0
